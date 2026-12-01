@@ -1,4 +1,4 @@
-package com.example.ui.components
+package com.tringuyen.ui.components
 
 import android.Manifest
 import android.content.pm.PackageManager
@@ -73,7 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
-import com.example.model.StudentRecord
+import com.tringuyen.model.StudentRecord
 import java.io.File
 
 /**

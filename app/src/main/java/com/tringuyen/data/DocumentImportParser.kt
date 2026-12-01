@@ -1,4 +1,4 @@
-package com.example.data
+package com.tringuyen.data
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -7,7 +7,7 @@ import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.util.Xml
-import com.example.model.StudentRecord
+import com.tringuyen.model.StudentRecord
 import org.xmlpull.v1.XmlPullParser
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream

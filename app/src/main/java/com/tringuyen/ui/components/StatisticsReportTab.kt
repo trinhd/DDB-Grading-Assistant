@@ -1,4 +1,4 @@
-package com.example.ui.components
+package com.tringuyen.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -47,13 +47,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.model.AnswerKeyAnalysis
-import com.example.model.GradeStatus
-import com.example.model.RubricItem
-import com.example.model.StudentRecord
-import com.example.ui.theme.GradeGreenCorrect
-import com.example.ui.theme.GradeOrangePartial
-import com.example.ui.theme.GradeRedWrong
+import com.tringuyen.model.AnswerKeyAnalysis
+import com.tringuyen.model.GradeStatus
+import com.tringuyen.model.RubricItem
+import com.tringuyen.model.StudentRecord
+import com.tringuyen.ui.theme.GradeGreenCorrect
+import com.tringuyen.ui.theme.GradeOrangePartial
+import com.tringuyen.ui.theme.GradeRedWrong
 import java.io.File
 import java.util.Locale
 

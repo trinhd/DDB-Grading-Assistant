@@ -1,4 +1,4 @@
-package com.example.data
+package com.tringuyen.data
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -12,9 +12,9 @@ import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
-import com.example.model.ExamGradingResult
-import com.example.model.GradeStatus
-import com.example.model.ItemEvaluation
+import com.tringuyen.model.ExamGradingResult
+import com.tringuyen.model.GradeStatus
+import com.tringuyen.model.ItemEvaluation
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.abs

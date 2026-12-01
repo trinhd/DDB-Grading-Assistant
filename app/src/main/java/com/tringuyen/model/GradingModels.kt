@@ -1,4 +1,4 @@
-package com.example.model
+package com.tringuyen.model
 
 import org.json.JSONArray
 import org.json.JSONObject

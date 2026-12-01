@@ -1,4 +1,4 @@
-package com.example.ui.components
+package com.tringuyen.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -50,10 +50,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.data.WorkspaceStorageManager
-import com.example.model.ActivityLogEntry
-import com.example.model.AnswerKeyAnalysis
-import com.example.model.RubricItem
+import com.tringuyen.data.WorkspaceStorageManager
+import com.tringuyen.model.ActivityLogEntry
+import com.tringuyen.model.AnswerKeyAnalysis
+import com.tringuyen.model.RubricItem
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale

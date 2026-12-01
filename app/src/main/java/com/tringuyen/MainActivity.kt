@@ -1,4 +1,4 @@
-package com.example
+package com.tringuyen
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -62,17 +62,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.model.MainNavTab
-import com.example.model.ThemeMode
-import com.example.ui.components.ActivityLogAndFoldersTab
-import com.example.ui.components.AnswerKeyDetailTab
-import com.example.ui.components.ExamCameraCaptureDialog
-import com.example.ui.components.GradedPaperInspectorDialog
-import com.example.ui.components.GradingWorkspaceTab
-import com.example.ui.components.StatisticsReportTab
-import com.example.ui.theme.DDBGradingTheme
-import com.example.ui.theme.GradeRedWrong
-import com.example.viewmodel.DdbGradingViewModel
+import com.tringuyen.model.MainNavTab
+import com.tringuyen.model.ThemeMode
+import com.tringuyen.ui.components.ActivityLogAndFoldersTab
+import com.tringuyen.ui.components.AnswerKeyDetailTab
+import com.tringuyen.ui.components.ExamCameraCaptureDialog
+import com.tringuyen.ui.components.GradedPaperInspectorDialog
+import com.tringuyen.ui.components.GradingWorkspaceTab
+import com.tringuyen.ui.components.StatisticsReportTab
+import com.tringuyen.ui.theme.DDBGradingTheme
+import com.tringuyen.ui.theme.GradeRedWrong
+import com.tringuyen.viewmodel.DdbGradingViewModel
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {

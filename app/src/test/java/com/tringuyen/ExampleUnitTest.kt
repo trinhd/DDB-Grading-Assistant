@@ -1,4 +1,4 @@
-package com.example
+package com.tringuyen
 
 import org.junit.Assert.*
 import org.junit.Test

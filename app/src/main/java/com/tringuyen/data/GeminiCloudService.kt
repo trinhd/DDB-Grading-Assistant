@@ -1,14 +1,14 @@
-package com.example.data
+package com.tringuyen.data
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
-import com.example.BuildConfig
-import com.example.model.AnswerKeyAnalysis
-import com.example.model.ExamGradingResult
-import com.example.model.ItemEvaluation
-import com.example.model.RubricItem
-import com.example.model.StudentRecord
+import com.tringuyen.BuildConfig
+import com.tringuyen.model.AnswerKeyAnalysis
+import com.tringuyen.model.ExamGradingResult
+import com.tringuyen.model.ItemEvaluation
+import com.tringuyen.model.RubricItem
+import com.tringuyen.model.StudentRecord
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType

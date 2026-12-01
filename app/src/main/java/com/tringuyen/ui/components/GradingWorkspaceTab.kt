@@ -1,4 +1,4 @@
-package com.example.ui.components
+package com.tringuyen.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
@@ -92,13 +92,14 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import com.example.R
-import com.example.model.StudentFilterTab
-import com.example.model.StudentRecord
-import com.example.ui.theme.GradeGreenCorrect
-import com.example.ui.theme.GradeOrangePartial
-import com.example.ui.theme.GradeRedWrong
-import com.example.viewmodel.DdbUiState
+import com.tringuyen.R
+import com.tringuyen.model.ActivityLogEntry
+import com.tringuyen.model.StudentFilterTab
+import com.tringuyen.model.StudentRecord
+import com.tringuyen.ui.theme.GradeGreenCorrect
+import com.tringuyen.ui.theme.GradeOrangePartial
+import com.tringuyen.ui.theme.GradeRedWrong
+import com.tringuyen.viewmodel.DdbUiState
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -752,7 +753,7 @@ private fun GradingActionAndProgressCard(
  * Khung Text hiển thị nhật ký hoạt động, cập nhật liên tục các bước đang thực hiện kèm icon vui vẻ, sống động.
  */
 @Composable
-private fun LiveActivityLogBox(logs: List<com.example.model.ActivityLogEntry>) {
+private fun LiveActivityLogBox(logs: List<ActivityLogEntry>) {
     val sdf = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
     val recentLogs = remember(logs) { logs.takeLast(5).reversed() }
 
