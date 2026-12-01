@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">DDB Grading Assistant</string>
+    <string name="app_subtitle">Trợ lý AI chấm thi tự luận Cơ sở dữ liệu phân tán</string>
+    <string name="theme_system">Giao diện: Hệ thống</string>
+    <string name="theme_light">Giao diện: Sáng</string>
+    <string name="theme_dark">Giao diện: Tối</string>
+    <string name="btn_toggle_settings_hide">Ẩn cài đặt</string>
+    <string name="btn_toggle_settings_show">Hiện cài đặt</string>
+    <string name="label_api_key">Gemini API Key</string>
+    <string name="btn_scan_models">Quét mô hình</string>
+    <string name="label_select_model">Chọn mô hình AI chấm bài</string>
+    <string name="label_grading_notes">Lưu ý, dặn dò khi chấm bài</string>
+    <string name="btn_import_answer_key">Nhập Đáp án (DOC/DOCX/PDF/MD/TXT)</string>
+    <string name="btn_reanalyze_answer_key">Phân tích lại đáp án</string>
+    <string name="btn_import_students">Nhập Danh sách lớp (CSV)</string>
+    <string name="btn_start_grading">Chấm bài</string>
+    <string name="btn_stop_grading">Dừng chấm</string>
+    <string name="btn_export_results">Xuất kết quả (CSV &amp; PDF)</string>
+    <string name="tab_all_students">Tất cả</string>
+    <string name="tab_graded_students">Đã chấm</string>
+    <string name="tab_ungraded_students">Chưa chấm</string>
+    <string name="nav_grading_workspace">Chấm thi &amp; SV</string>
+    <string name="nav_answer_key">Đáp án &amp; Barem</string>
+    <string name="nav_statistics">Thống kê lớp</string>
+    <string name="nav_activity_logs">Nhật ký &amp; Thư mục</string>
+</resources>

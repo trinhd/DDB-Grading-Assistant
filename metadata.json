@@ -1,0 +1,8 @@
+{
+  "name": "DDB Grading Assistant",
+  "description": "Ứng dụng AI chấm điểm bài thi tự luận môn Cơ sở dữ liệu phân tán tự động, trực quan và thống kê báo cáo.",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
