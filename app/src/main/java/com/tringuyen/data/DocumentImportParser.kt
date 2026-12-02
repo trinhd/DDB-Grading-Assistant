@@ -171,7 +171,7 @@ object DocumentImportParser {
             FileOutputStream(tempFile).use { it.write(pdfBytes) }
             ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY)?.use { pfd ->
                 android.graphics.pdf.PdfRenderer(pfd).use { renderer ->
-                    val maxPages = minOf(renderer.pageCount, 8)
+                    val maxPages = minOf(renderer.pageCount, 12)
                     for (i in 0 until maxPages) {
                         renderer.openPage(i).use { page ->
                             val scale = 2

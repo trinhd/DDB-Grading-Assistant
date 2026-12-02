@@ -8,7 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,24 +16,21 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Analytics
-import androidx.compose.material.icons.filled.Assignment
 import androidx.compose.material.icons.filled.BrightnessAuto
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.Grading
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -55,8 +52,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -64,8 +64,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tringuyen.model.MainNavTab
 import com.tringuyen.model.ThemeMode
-import com.tringuyen.ui.components.ActivityLogAndFoldersTab
-import com.tringuyen.ui.components.AnswerKeyDetailTab
+import com.tringuyen.ui.components.AboutTab
 import com.tringuyen.ui.components.ExamCameraCaptureDialog
 import com.tringuyen.ui.components.GradedPaperInspectorDialog
 import com.tringuyen.ui.components.GradingWorkspaceTab
@@ -99,7 +98,6 @@ fun DdbGradingAssistantApp(
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-    // Xử lý nút Back khi đang ở tab phụ (quay về tab Chấm thi chính)
     if (uiState.currentNavTab != MainNavTab.WORKSPACE) {
         BackHandler {
             viewModel.selectNavTab(MainNavTab.WORKSPACE)
@@ -145,9 +143,6 @@ fun DdbGradingAssistantApp(
             onPageCaptured = { bmp ->
                 viewModel.saveCapturedExamPageBitmap(activeCameraStudent.mssv, bmp)
             },
-            onGenerateSamplePage = {
-                viewModel.generateSampleHandwrittenPageForStudent(activeCameraStudent.mssv)
-            },
             onConfirmComplete = {
                 viewModel.closeCameraCaptureSession()
             }
@@ -181,11 +176,13 @@ fun DdbGradingAssistantApp(
                 ),
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Storage,
-                            contentDescription = "DDB Icon",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
+                        Image(
+                            painter = painterResource(id = R.drawable.img_app_logo),
+                            contentDescription = "DDB App Logo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(8.dp))
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
@@ -197,18 +194,19 @@ fun DdbGradingAssistantApp(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "AI Chấm thi Cơ sở dữ liệu phân tán",
+                                text = "Chấm thi CSDL phân tán bằng AI",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 },
                 actions = {
-                    // Nút chỉnh giao diện Sáng / Tối / Theo cài đặt hệ thống (Bấm 1 lần chuyển sang lựa chọn tiếp theo trong 3 lựa chọn)
+                    // Nút chỉnh giao diện Sáng / Tối / Hệ thống (Bấm 1 lần chuyển sang lựa chọn tiếp theo)
                     val (themeIcon, themeShortLabel) = when (uiState.themeMode) {
-                        ThemeMode.SYSTEM -> Icons.Default.BrightnessAuto to "Hệ thống"
+                        ThemeMode.SYSTEM -> Icons.Default.BrightnessAuto to "HT"
                         ThemeMode.LIGHT -> Icons.Default.LightMode to "Sáng"
                         ThemeMode.DARK -> Icons.Default.DarkMode to "Tối"
                     }
@@ -224,7 +222,7 @@ fun DdbGradingAssistantApp(
                             contentDescription = "Chuyển giao diện Sáng/Tối/Hệ thống",
                             modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = themeShortLabel,
                             style = MaterialTheme.typography.labelLarge
@@ -238,9 +236,8 @@ fun DdbGradingAssistantApp(
                 MainNavTab.entries.forEach { tab ->
                     val navIcon = when (tab) {
                         MainNavTab.WORKSPACE -> Icons.Default.Grading
-                        MainNavTab.ANSWER_KEY -> Icons.Default.Assignment
                         MainNavTab.STATISTICS -> Icons.Default.Analytics
-                        MainNavTab.LOGS -> Icons.Default.FolderSpecial
+                        MainNavTab.ABOUT -> Icons.Default.Info
                     }
                     NavigationBarItem(
                         selected = uiState.currentNavTab == tab,
@@ -292,7 +289,6 @@ fun DdbGradingAssistantApp(
                                 arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*")
                             )
                         },
-                        onLoadSampleStudents = { viewModel.loadSampleStudentsWithHandwrittenExams() },
                         onStartOrStopGrading = { viewModel.startOrStopBatchGrading() },
                         onExportResults = { viewModel.exportAllResultsCsvAndPdf() },
                         onSelectFilterTab = { viewModel.selectStudentFilterTab(it) },
@@ -308,9 +304,6 @@ fun DdbGradingAssistantApp(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
                         },
-                        onGenerateSamplePageForStudent = { mssv ->
-                            viewModel.generateSampleHandwrittenPageForStudent(mssv)
-                        },
                         onViewGradedPaper = { mssv ->
                             viewModel.openInspectGradedStudent(mssv)
                         },
@@ -320,26 +313,6 @@ fun DdbGradingAssistantApp(
                         onResetStudentGrade = { mssv ->
                             viewModel.resetSingleStudentGrade(mssv)
                         }
-                    )
-                }
-
-                MainNavTab.ANSWER_KEY -> {
-                    AnswerKeyDetailTab(
-                        answerKey = uiState.answerKeyAnalysis,
-                        isAnalyzing = uiState.isAnalyzingAnswerKey,
-                        onImportAnswerKeyClick = {
-                            answerKeyPickerLauncher.launch(
-                                arrayOf(
-                                    "application/pdf",
-                                    "application/msword",
-                                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                    "text/plain",
-                                    "text/markdown",
-                                    "*/*"
-                                )
-                            )
-                        },
-                        onReanalyzeClick = { viewModel.requestReanalyzeAnswerKey() }
                     )
                 }
 
@@ -357,17 +330,14 @@ fun DdbGradingAssistantApp(
                     )
                 }
 
-                MainNavTab.LOGS -> {
-                    ActivityLogAndFoldersTab(
-                        logs = uiState.activityLogs,
-                        storageManager = viewModel.storageManager
-                    )
+                MainNavTab.ABOUT -> {
+                    AboutTab()
                 }
             }
         }
     }
 
-    // Hộp thoại xác nhận khi người dùng bấm nút "Phân tích lại đáp án" (Bước 1)
+    // Hộp thoại xác nhận khi người dùng bấm nút "PT lại" đáp án (Bước 1)
     if (uiState.showReanalyzeConfirmDialog) {
         AlertDialog(
             onDismissRequest = { viewModel.dismissReanalyzeConfirmDialog() },
@@ -379,7 +349,7 @@ fun DdbGradingAssistantApp(
             },
             text = {
                 Text(
-                    text = "Phần mềm sẽ xóa tập tin đáp án đã lưu trong thư mục chung (analyzed_answer_key.json), tiến hành phân tích lại đáp án bằng AI và tạo lại tập tin mới. Bạn có chắc chắn muốn thực hiện?"
+                    text = "Phần mềm sẽ xóa tập tin đáp án đã lưu trong thư mục ./files (analyzed_answer_key.json), tiến hành phân tích lại đáp án bằng AI và tạo lại tập tin mới. Bạn có chắc chắn muốn thực hiện?"
                 )
             },
             confirmButton = {
@@ -389,7 +359,7 @@ fun DdbGradingAssistantApp(
                 ) {
                     Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Xóa & Phân tích lại")
+                    Text("Xóa & PT lại")
                 }
             },
             dismissButton = {
@@ -399,7 +369,7 @@ fun DdbGradingAssistantApp(
                 ) {
                     Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Hủy bỏ")
+                    Text("Hủy")
                 }
             }
         )
@@ -413,13 +383,13 @@ fun DdbGradingAssistantApp(
             onDismissRequest = { viewModel.dismissRetakeConfirmDialog() },
             title = {
                 Text(
-                    text = "Xác nhận chụp lại bài thi từ đầu",
+                    text = "Xác nhận chụp lại từ đầu",
                     fontWeight = FontWeight.Bold
                 )
             },
             text = {
                 Text(
-                    text = "Toàn bộ các trang ảnh bài thi cũ của sinh viên $stName ($retakeMssv) trong thư mục AnhGocBaiLam/$retakeMssv sẽ bị xóa để chụp lại từ đầu. Bạn có đồng ý không?"
+                    text = "Toàn bộ các trang ảnh bài thi cũ của sinh viên $stName ($retakeMssv) trong thư mục ./files/AnhGocBaiLam/$retakeMssv sẽ bị xóa để chụp lại từ đầu. Bạn có đồng ý không?"
                 )
             },
             confirmButton = {
@@ -432,7 +402,7 @@ fun DdbGradingAssistantApp(
                 ) {
                     Icon(Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Xóa ảnh cũ & Chụp lại")
+                    Text("Xóa & Chụp lại")
                 }
             },
             dismissButton = {
@@ -442,7 +412,7 @@ fun DdbGradingAssistantApp(
                 ) {
                     Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Hủy bỏ")
+                    Text("Hủy")
                 }
             }
         )

@@ -119,7 +119,7 @@ fun StatisticsReportTab(
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "• Tạo 01 file CSV dùng dấu chấm phẩy (;) và chuỗi bọc trong nháy kép (\") tại KetQuaChamThi/KetQuaChamThi_<timestamp>.csv\n• Tạo 01 file PDF chứa toàn bộ biểu đồ thống kê phổ điểm tại KetQuaChamThi/BaoCaoChamThi_<timestamp>.pdf",
+                        text = "• Tạo 01 file CSV dùng dấu chấm phẩy (;) và chuỗi bọc trong nháy kép (\") tại ./files/KetQuaChamThi/KetQuaChamThi_<timestamp>.csv\n• Tạo 01 file PDF chứa báo cáo thống kê phổ điểm tại ./files/KetQuaChamThi/BaoCaoChamThi_<timestamp>.pdf",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -130,7 +130,7 @@ fun StatisticsReportTab(
                         enabled = !isExporting,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
+                            .height(48.dp)
                             .testTag("btn_export_csv_pdf_stats"),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary
@@ -139,7 +139,7 @@ fun StatisticsReportTab(
                         Icon(Icons.Default.Download, contentDescription = "Xuất kết quả")
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (isExporting) "Đang xuất CSV & PDF..." else "Xuất Kết Quả CSV & Báo Cáo PDF",
+                            text = if (isExporting) "Đang xuất CSV & PDF..." else "Xuất CSV & PDF",
                             fontWeight = FontWeight.Bold
                         )
                     }

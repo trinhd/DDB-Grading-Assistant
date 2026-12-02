@@ -1,3 +1,8 @@
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
 // import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 
 plugins {
@@ -16,8 +21,13 @@ android {
     applicationId = "com.tringuyen.ddbgradeassist"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 2
+    versionName = "1.0.1"
+
+    val buildTimeFormatter = SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.getDefault()).apply {
+      timeZone = TimeZone.getTimeZone("Asia/Ho_Chi_Minh")
+    }
+    buildConfigField("String", "BUILD_TIMESTAMP", "\"${buildTimeFormatter.format(Date())}\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

@@ -17,7 +17,6 @@ import com.tringuyen.data.GeminiCloudService
 import com.tringuyen.data.WorkspaceStorageManager
 import com.tringuyen.model.ActivityLogEntry
 import com.tringuyen.model.AnswerKeyAnalysis
-import com.tringuyen.model.ExamGradingResult
 import com.tringuyen.model.LogCategory
 import com.tringuyen.model.MainNavTab
 import com.tringuyen.model.StudentFilterTab
@@ -95,10 +94,10 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     /**
-     * Tự động kiểm tra và khôi phục toàn bộ phiên làm việc từ thư mục lớn:
-     * - ThongTinPhienLamViec (cấu hình, danh sách SV, nhật ký hoạt động)
-     * - Tập tin đáp án đã phân tích trong thư mục chung (không cần chọn/phân tích lại)
-     * - Thư mục AnhGocBaiLam & AnhBaiLamDaCham
+     * Tự động kiểm tra và khôi phục phiên làm việc từ thư mục ./files:
+     * - ./files/ThongTinPhienLamViec (cấu hình, danh sách SV nếu người dùng đã nhập trước đó, nhật ký hoạt động)
+     * - ./files/analyzed_answer_key.json (tập tin đáp án đã phân tích trước đó, không nạp sẵn dữ liệu mẫu)
+     * - ./files/AnhGocBaiLam & ./files/AnhBaiLamDaCham
      */
     private fun restoreFullWorkspaceSession() {
         viewModelScope.launch(Dispatchers.IO) {
@@ -111,23 +110,11 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
             val savedConfig = storageManager.loadSessionConfig(defaultKey)
             val savedLogs = storageManager.loadActivityLogs()
 
-            // Bước 1: Kiểm tra tập tin đáp án đã lưu trong thư mục chung
-            var answerKey = storageManager.loadSavedAnswerKey()
-            var loadedKeyFromDisk = true
-            if (answerKey == null) {
-                loadedKeyFromDisk = false
-                answerKey = storageManager.createSampleDdbAnswerKey()
-                storageManager.saveAnswerKey(answerKey)
-            }
+            // Bước 1: Chỉ tải lại tập tin đáp án nếu người dùng đã từng nhập và phân tích trước đó
+            val answerKey = storageManager.loadSavedAnswerKey()
 
-            // Bước 2: Kiểm tra danh sách sinh viên đã lưu
-            var studentsList = storageManager.loadStudents()
-            var loadedStudentsFromDisk = true
-            if (studentsList.isEmpty()) {
-                loadedStudentsFromDisk = false
-                studentsList = storageManager.createSampleDdbClassStudents()
-                storageManager.saveStudents(studentsList)
-            }
+            // Bước 2: Chỉ tải lại danh sách sinh viên nếu người dùng đã từng nhập CSV trước đó
+            val studentsList = storageManager.loadStudents()
 
             _uiState.update { state ->
                 state.copy(
@@ -144,28 +131,29 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                 )
             }
 
-            if (loadedKeyFromDisk) {
+            if (answerKey != null) {
+                val summary = answerKey.items.joinToString(", ") { "${it.id} (${it.maxScore}đ)" }
                 appendLog(
                     LogCategory.STORAGE,
-                    "Tự động tải lại tập tin Đáp án đã phân tích từ thư mục chung: ${answerKey.sourceFileName} (${answerKey.items.size} mục chấm, tổng ${answerKey.totalScore}đ)."
+                    "Đã tự động tải lại Đáp án '${answerKey.sourceFileName}': $summary (Tổng: ${answerKey.totalScore}đ)."
                 )
             } else {
                 appendLog(
                     LogCategory.INFO,
-                    "Khởi tạo bộ Đáp án mẫu môn Cơ sở dữ liệu phân tán (${answerKey.items.size} mục chấm). Bạn có thể bấm 'Nhập Đáp án' để tải file DOC/DOCX/PDF/MD/TXT mới."
+                    "Chưa có dữ liệu Đáp án. Vui lòng bấm 'Nhập Đáp án' ở Bước 1 để tải file PDF/Word/MD/TXT."
                 )
             }
 
-            if (loadedStudentsFromDisk) {
+            if (studentsList.isNotEmpty()) {
                 val gradedCount = studentsList.count { it.isGraded }
                 appendLog(
                     LogCategory.STORAGE,
-                    "Khôi phục danh sách lớp gồm ${studentsList.size} sinh viên (Đã chấm: $gradedCount, Chưa chấm: ${studentsList.size - gradedCount})."
+                    "Đã tải lại danh sách lớp gồm ${studentsList.size} sinh viên (Đã chấm: $gradedCount, Chưa chấm: ${studentsList.size - gradedCount})."
                 )
             } else {
                 appendLog(
                     LogCategory.INFO,
-                    "Đã nạp danh sách lớp mẫu (${studentsList.size} SV kèm 3 bài làm viết tay mẫu trong AnhGocBaiLam). Bạn có thể nhập file CSV danh sách lớp bất kỳ lúc nào."
+                    "Danh sách lớp đang trống. Vui lòng bấm 'Nhập DS lớp' ở Bước 2 để tải file CSV (MSSV; Họ và tên)."
                 )
             }
         }
@@ -205,19 +193,13 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
 
     // ------------------- GIAO DIỆN & CÀI ĐẶT -------------------
 
-    /**
-     * Nút chỉnh giao diện sáng/tối/theo cài đặt hệ thống. Bấm 1 lần chuyển sang lựa chọn tiếp theo trong 3 lựa chọn.
-     */
     fun cycleThemeMode() {
         val nextMode = _uiState.value.themeMode.next()
         _uiState.update { it.copy(themeMode = nextMode) }
         persistConfig()
-        appendLog(LogCategory.INFO, "Đã chuyển chế độ hiển thị sang: ${nextMode.label}.")
+        appendLog(LogCategory.INFO, "Đã chuyển giao diện sang: ${nextMode.label}.")
     }
 
-    /**
-     * Nút Ẩn/Hiện cài đặt giúp giao diện gọn gàng hơn
-     */
     fun toggleSettingsVisibility() {
         val nextVal = !_uiState.value.isSettingsVisible
         _uiState.update { it.copy(isSettingsVisible = nextVal) }
@@ -248,14 +230,11 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.update { it.copy(selectedStudentFilterTab = tab) }
     }
 
-    /**
-     * Nút Quét mô hình: Kết nối đến server cloud từ chuỗi API Key, lấy tất cả các mô hình có thể dùng đưa vào combobox
-     */
     fun scanCloudModels() {
         if (_uiState.value.isScanningModels) return
         viewModelScope.launch {
             _uiState.update { it.copy(isScanningModels = true) }
-            appendLog(LogCategory.AI, "Đang kết nối Google Gemini Cloud Server để quét danh sách mô hình khả dụng...")
+            appendLog(LogCategory.AI, "Đang kết nối Gemini Cloud để quét danh sách mô hình...")
 
             val result = geminiService.scanAvailableModels(_uiState.value.apiKeyInput)
             result.onSuccess { models ->
@@ -274,7 +253,7 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                 persistConfig()
                 appendLog(
                     LogCategory.SUCCESS,
-                    "Quét thành công ${models.size} mô hình Gemini từ Cloud Server! Mô hình hiện tại: $chosen"
+                    "Quét thành công ${models.size} mô hình Gemini! Đang chọn: $chosen"
                 )
             }.onFailure { err ->
                 _uiState.update { it.copy(isScanningModels = false) }
@@ -297,7 +276,7 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 appendLog(
                     LogCategory.INFO,
-                    "Đã đọc tập tin đáp án '${imported.fileName}' (Định dạng: ${imported.format}). Đang tiến hành phân tích các mục chấm & barem..."
+                    "Đã đọc tập tin đáp án '${imported.fileName}' (${imported.format}). Đang phân tích các câu hỏi và số điểm..."
                 )
 
                 val analysisResult = geminiService.analyzeAnswerKeyWithAi(
@@ -321,12 +300,12 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                             isAnalyzingAnswerKey = false
                         )
                     }
+                    val qSummary = analysis.items.joinToString(", ") { "${it.id}: ${it.maxScore}đ" }
                     appendLog(
                         LogCategory.SUCCESS,
-                        "Phân tích & cố định Đáp án thành công: ${analysis.items.size} mục chấm, tổng điểm ${analysis.totalScore}đ. Đã lưu tập tin vào thư mục chung."
+                        "Đã nhận diện Đáp án (${analysis.items.size} câu/ý, tổng ${analysis.totalScore}đ): $qSummary"
                     )
                 }.onFailure { e ->
-                    // Nếu gọi AI lỗi do chưa nhập key hoặc lỗi mạng, dùng bộ phân tích cấu trúc cục bộ để không làm gián đoạn công việc
                     val localAnalysis = withContext(Dispatchers.IO) {
                         geminiService.parseAnswerKeyStructuredLocally(
                             fileName = imported.fileName,
@@ -340,9 +319,10 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                             isAnalyzingAnswerKey = false
                         )
                     }
+                    val qSummary = localAnalysis.items.joinToString(", ") { "${it.id}: ${it.maxScore}đ" }
                     appendLog(
                         LogCategory.WARNING,
-                        "Đã phân tích cấu trúc đáp án (${localAnalysis.items.size} mục chấm) và lưu vào thư mục chung. Lưu ý AI Cloud: ${e.localizedMessage}"
+                        "Đã phân tích cấu trúc đáp án ($qSummary). Lưu ý AI Cloud: ${e.localizedMessage}"
                     )
                 }
             } catch (e: CancellationException) {
@@ -355,6 +335,10 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun requestReanalyzeAnswerKey() {
+        if (_uiState.value.answerKeyAnalysis == null && !storageManager.hasSavedAnswerKey()) {
+            appendLog(LogCategory.WARNING, "Chưa có tập tin đáp án nào được nhập để phân tích lại.")
+            return
+        }
         _uiState.update { it.copy(showReanalyzeConfirmDialog = true) }
     }
 
@@ -362,10 +346,6 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
         _uiState.update { it.copy(showReanalyzeConfirmDialog = false) }
     }
 
-    /**
-     * Khi người dùng bấm nút Phân tích lại đáp án và xác nhận:
-     * Xóa tập tin đáp án đã lưu trong thư mục chung, phân tích lại đáp án và tạo lại tập tin này.
-     */
     fun confirmReanalyzeAnswerKey() {
         viewModelScope.launch {
             val currentKey = _uiState.value.answerKeyAnalysis
@@ -381,14 +361,24 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
             }
             appendLog(
                 LogCategory.STORAGE,
-                "Đã xóa tập tin đáp án cũ (analyzed_answer_key.json). Đang tiến hành phân tích lại đáp án với mô hình ${_uiState.value.selectedModel}..."
+                "Đã xóa tập tin đáp án cũ (./files/analyzed_answer_key.json). Đang phân tích lại đáp án..."
             )
 
             val cachedSource = withContext(Dispatchers.IO) { storageManager.getCachedRawAnswerSource() }
-            val fileName = currentKey?.sourceFileName ?: cachedSource?.first ?: "DapAn_CSDLPT.docx"
-            val format = currentKey?.sourceFormat ?: cachedSource?.second ?: "DOCX"
-            val rawContent = currentKey?.rawContent?.ifBlank { cachedSource?.third.orEmpty() }
-                ?: storageManager.createSampleDdbAnswerKey().rawContent
+            val fileName = currentKey?.sourceFileName ?: cachedSource?.first.orEmpty()
+            val format = currentKey?.sourceFormat ?: cachedSource?.second.orEmpty()
+            val rawContent = currentKey?.rawContent?.ifBlank { cachedSource?.third.orEmpty() }.orEmpty()
+
+            if (rawContent.isBlank() && fileName.isBlank()) {
+                _uiState.update {
+                    it.copy(
+                        answerKeyAnalysis = null,
+                        isAnalyzingAnswerKey = false
+                    )
+                }
+                appendLog(LogCategory.WARNING, "Đã xóa đáp án cũ. Vui lòng chọn tập tin đáp án mới để phân tích.")
+                return@launch
+            }
 
             val result = geminiService.analyzeAnswerKeyWithAi(
                 apiKeyInput = _uiState.value.apiKeyInput,
@@ -409,19 +399,16 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                         isAnalyzingAnswerKey = false
                     )
                 }
+                val qSummary = newAnalysis.items.joinToString(", ") { "${it.id}: ${it.maxScore}đ" }
                 appendLog(
                     LogCategory.SUCCESS,
-                    "Đã phân tích lại đáp án và tạo mới tập tin trong thư mục chung (${newAnalysis.items.size} mục chấm, tổng ${newAnalysis.totalScore}đ)."
+                    "Đã phân tích lại đáp án thành công ($qSummary, tổng ${newAnalysis.totalScore}đ)."
                 )
             }.onFailure { err ->
                 val fallback = withContext(Dispatchers.IO) {
-                    val rebuilt = if (rawContent.isNotBlank()) {
-                        geminiService.parseAnswerKeyStructuredLocally(fileName, format, rawContent)
-                    } else {
-                        storageManager.createSampleDdbAnswerKey()
+                    geminiService.parseAnswerKeyStructuredLocally(fileName, format, rawContent).also {
+                        storageManager.saveAnswerKey(it)
                     }
-                    storageManager.saveAnswerKey(rebuilt)
-                    rebuilt
                 }
                 _uiState.update {
                     it.copy(
@@ -431,7 +418,7 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 appendLog(
                     LogCategory.WARNING,
-                    "Đã tạo lại tập tin phân tích đáp án (${fallback.items.size} mục chấm). Chi tiết AI: ${err.localizedMessage}"
+                    "Đã tạo lại tập tin phân tích đáp án (${fallback.items.size} câu/ý). Chi tiết AI: ${err.localizedMessage}"
                 )
             }
         }
@@ -454,7 +441,6 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                     return@launch
                 }
 
-                // Giữ lại kết quả chấm nếu MSSV đã tồn tại từ trước
                 val existingMap = _uiState.value.students.associateBy { it.mssv }
                 val mergedStudents = parsedStudents.map { newSt ->
                     val old = existingMap[newSt.mssv]
@@ -476,23 +462,11 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                 _uiState.update { it.copy(students = mergedStudents) }
                 appendLog(
                     LogCategory.SUCCESS,
-                    "Đã nhập và lưu danh sách lớp từ '$fileName' gồm ${mergedStudents.size} sinh viên vào ThongTinPhienLamViec."
+                    "Đã nhập danh sách lớp từ '$fileName' gồm ${mergedStudents.size} sinh viên vào ./files/ThongTinPhienLamViec."
                 )
             } catch (e: Exception) {
                 appendLog(LogCategory.ERROR, "Lỗi đọc tập tin CSV danh sách lớp: ${e.localizedMessage}")
             }
-        }
-    }
-
-    fun loadSampleStudentsWithHandwrittenExams() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val sampleList = storageManager.createSampleDdbClassStudents()
-            storageManager.saveStudents(sampleList)
-            _uiState.update { it.copy(students = sampleList) }
-            appendLog(
-                LogCategory.SUCCESS,
-                "Đã khôi phục danh sách 5 sinh viên mẫu kèm ảnh bài thi tự luận viết tay môn CSDL phân tán."
-            )
         }
     }
 
@@ -507,7 +481,7 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                 refreshStudentFilesInState(mssv, resetGradingResult = true)
                 appendLog(
                     LogCategory.CAMERA,
-                    "Đã xóa ảnh bài làm cũ của SV $mssv để chụp lại bài thi từ đầu."
+                    "Đã xóa ảnh bài làm cũ của SV $mssv để chụp lại từ đầu."
                 )
             }
             _uiState.update {
@@ -534,7 +508,7 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
             val count = storageManager.listOriginalImagesForStudent(mssv).size
             appendLog(
                 LogCategory.CAMERA,
-                "Hoàn thành chụp ảnh bài thi cho SV $mssv (Tổng cộng: $count trang lưu tại AnhGocBaiLam/$mssv)."
+                "Hoàn thành chụp ảnh bài thi cho SV $mssv ($count trang tại ./files/AnhGocBaiLam/$mssv)."
             )
         }
     }
@@ -545,7 +519,7 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
             refreshStudentFilesInState(mssv, resetGradingResult = false)
             appendLog(
                 LogCategory.CAMERA,
-                "Đã lưu trang ảnh bài thi '${savedFile.name}' vào thư mục AnhGocBaiLam/$mssv."
+                "Đã lưu trang ảnh '${savedFile.name}' vào ./files/AnhGocBaiLam/$mssv."
             )
         }
     }
@@ -568,20 +542,7 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
             refreshStudentFilesInState(mssv, resetGradingResult = false)
             appendLog(
                 LogCategory.CAMERA,
-                "Đã thêm $addedCount ảnh bài làm từ thư viện vào AnhGocBaiLam/$mssv."
-            )
-        }
-    }
-
-    fun generateSampleHandwrittenPageForStudent(mssv: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val student = _uiState.value.students.find { it.mssv == mssv } ?: return@launch
-            val idx = _uiState.value.students.indexOfFirst { it.mssv == mssv }.coerceAtLeast(0)
-            storageManager.generateSampleHandwrittenExamPages(mssv, student.fullName, idx)
-            refreshStudentFilesInState(mssv, resetGradingResult = true)
-            appendLog(
-                LogCategory.CAMERA,
-                "Đã tạo trang bài thi viết tay mẫu môn CSDL phân tán cho SV ${student.fullName} ($mssv)."
+                "Đã thêm $addedCount ảnh bài làm vào ./files/AnhGocBaiLam/$mssv."
             )
         }
     }
@@ -606,28 +567,20 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
 
     // ------------------- BƯỚC 4: CHẤM BÀI HÀNG LOẠT & DỪNG CHẤM -------------------
 
-    /**
-     * Nút Chấm bài:
-     * - Lần lượt sử dụng mô hình AI đã chọn để chấm toàn bộ các bài thi chưa từng được chấm trước đó (và đã có ảnh bài làm).
-     * - Kèm theo các lưu ý, dặn dò của người dùng khi chấm.
-     * - Sau khi bấm Chấm bài, nút đổi thành Dừng chấm.
-     * - Khi bấm Dừng chấm, phần mềm sẽ dừng lại ngay sau khi chấm xong bài thi hiện tại.
-     */
     fun startOrStopBatchGrading() {
         val currentState = _uiState.value
         if (currentState.isGradingBatch) {
-            // Người dùng bấm nút Dừng chấm
             _uiState.update { it.copy(isStopGradingRequested = true) }
             appendLog(
                 LogCategory.WARNING,
-                "Đã nhận lệnh DỪNG CHẤM. Hệ thống sẽ dừng lại ngay sau khi chấm xong bài thi hiện tại (${currentState.currentGradingMssv ?: "..."})."
+                "Đã nhận lệnh DỪNG CHẤM. Hệ thống sẽ dừng lại ngay sau khi chấm xong bài hiện tại (${currentState.currentGradingMssv ?: "..."})."
             )
             return
         }
 
         val answerKey = currentState.answerKeyAnalysis
         if (answerKey == null) {
-            appendLog(LogCategory.ERROR, "Chưa có Đáp án! Vui lòng nhập và phân tích đáp án ở Bước 1 trước khi chấm bài.")
+            appendLog(LogCategory.ERROR, "Chưa có Đáp án! Vui lòng nhập đáp án ở Bước 1 trước khi chấm bài.")
             return
         }
 
@@ -639,7 +592,7 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
             } else {
                 appendLog(
                     LogCategory.WARNING,
-                    "Không có bài thi chưa chấm nào có ảnh bài làm. Hãy chụp ảnh hoặc chọn ảnh bài làm cho sinh viên ở Bước 3."
+                    "Không có bài thi chưa chấm nào có ảnh bài làm. Hãy chụp ảnh hoặc chọn ảnh cho sinh viên ở Bước 3."
                 )
             }
             return
@@ -666,7 +619,7 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
 
             appendLog(
                 LogCategory.AI,
-                "Bắt đầu chấm loạt ${ungradedWithImages.size} bài thi chưa chấm bằng mô hình '${currentState.selectedModel}'..."
+                "Bắt đầu chấm loạt ${ungradedWithImages.size} bài thi bằng mô hình '${currentState.selectedModel}'..."
             )
 
             for ((index, student) in ungradedWithImages.withIndex()) {
@@ -679,7 +632,7 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
 
                 appendLog(
                     LogCategory.AI,
-                    "Đang chấm bài (${index + 1}/${ungradedWithImages.size}): SV ${student.fullName} (${student.mssv}) gồm ${student.originalImagePaths.size} trang ảnh..."
+                    "Đang chấm (${index + 1}/${ungradedWithImages.size}): SV ${student.fullName} (${student.mssv}) gồm ${student.originalImagePaths.size} trang..."
                 )
 
                 val gradeRes = geminiService.gradeStudentExamWithAi(
@@ -691,7 +644,6 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                 )
 
                 gradeRes.onSuccess { examResult ->
-                    // Vẽ khung thông tin chấm lên ảnh bài làm và lưu vào AnhBaiLamDaCham/{MSSV}
                     val gradedPaths = withContext(Dispatchers.IO) {
                         storageManager.saveStudentTechnicalGradingLog(examResult)
                         ExamImageAnnotator.annotateStudentExamPages(
@@ -716,10 +668,10 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                     }
 
                     val verifyItems = examResult.itemEvaluations.count { it.needsVerification }
-                    val verifyNote = if (verifyItems > 0) " (Có $verifyItems mục màu cam cần người chấm xác minh)" else ""
+                    val verifyNote = if (verifyItems > 0) " (Có $verifyItems mục màu cam cần xác minh)" else ""
                     appendLog(
                         LogCategory.SUCCESS,
-                        "Đã chấm xong SV ${student.fullName} (${student.mssv}): ${examResult.totalEarnedScore}/${examResult.totalMaxScore}đ$verifyNote. Đã lưu ảnh vào AnhBaiLamDaCham/${student.mssv}.",
+                        "Đã chấm xong SV ${student.fullName} (${student.mssv}): ${examResult.totalEarnedScore}/${examResult.totalMaxScore}đ$verifyNote.",
                         technicalDetail = examResult.technicalLog
                     )
                 }.onFailure { err ->
@@ -729,11 +681,10 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                     )
                 }
 
-                // Kiểm tra nếu người dùng đã bấm nút "Dừng chấm" thì dừng lại ngay sau khi hoàn tất bài hiện tại
                 if (_uiState.value.isStopGradingRequested) {
                     appendLog(
                         LogCategory.WARNING,
-                        "Đã dừng quá trình chấm bài theo yêu cầu của người dùng sau khi hoàn tất bài của SV ${student.mssv}."
+                        "Đã dừng quá trình chấm bài theo yêu cầu sau khi hoàn tất bài của SV ${student.mssv}."
                     )
                     break
                 }
@@ -746,15 +697,10 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                     currentGradingMssv = null
                 )
             }
-            appendLog(LogCategory.INFO, "Hoàn tất phiên chấm bài tự động.")
+            appendLog(LogCategory.INFO, "Hoàn tất phiên chấm bài.")
         }
     }
 
-    /**
-     * Nút "Vẽ lại thông tin chấm" trên bài làm đã chấm của Sinh viên:
-     * Chạy lại thuật toán sắp xếp khung thông tin Điểm, Nhận xét, Trừ điểm với layoutSeed mới
-     * để làm mới vị trí các khung không chồng lấn trên vùng trống của trang giấy.
-     */
     fun redrawStudentGradedAnnotations(mssv: String) {
         val student = _uiState.value.students.find { it.mssv == mssv } ?: return
         val result = student.gradingResult ?: return
@@ -762,7 +708,7 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
             val nextSeed = (_uiState.value.redrawSeedMap[mssv] ?: 0) + 1
             appendLog(
                 LogCategory.STORAGE,
-                "Đang vẽ lại các khung thông tin chấm thi (tối ưu vị trí vùng trống #${nextSeed + 1}) cho SV ${student.fullName} ($mssv)..."
+                "Đang vẽ lại các khung thông tin chấm thi (vị trí vùng trống #${nextSeed + 1}) cho SV ${student.fullName} ($mssv)..."
             )
             val newGradedPaths = withContext(Dispatchers.IO) {
                 ExamImageAnnotator.annotateStudentExamPages(
@@ -784,14 +730,11 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
             }
             appendLog(
                 LogCategory.SUCCESS,
-                "Đã vẽ lại khung thông tin chấm cho SV ${student.fullName} ($mssv) tại thư mục AnhBaiLamDaCham/$mssv."
+                "Đã vẽ lại khung thông tin chấm cho SV ${student.fullName} ($mssv) tại ./files/AnhBaiLamDaCham/$mssv."
             )
         }
     }
 
-    /**
-     * Cho phép chấm lại 1 sinh viên cụ thể nếu người dùng yêu cầu
-     */
     fun resetSingleStudentGrade(mssv: String) {
         viewModelScope.launch(Dispatchers.IO) {
             storageManager.clearStudentGradedImagesOnly(mssv)
@@ -802,7 +745,7 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                 storageManager.saveStudents(updated)
                 state.copy(students = updated)
             }
-            appendLog(LogCategory.INFO, "Đã đặt lại trạng thái 'Chưa chấm' cho SV $mssv để sẵn sàng chấm lại.")
+            appendLog(LogCategory.INFO, "Đã đặt lại trạng thái 'Chưa chấm' cho SV $mssv.")
         }
     }
 
@@ -832,7 +775,7 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
             _uiState.update { it.copy(isExporting = true) }
             appendLog(
                 LogCategory.EXPORT,
-                "Đang tạo tập tin KetQuaChamThi_<timestamp>.csv và BaoCaoChamThi_<timestamp>.pdf vào thư mục KetQuaChamThi..."
+                "Đang tạo tập tin KetQuaChamThi_<timestamp>.csv và BaoCaoChamThi_<timestamp>.pdf vào ./files/KetQuaChamThi..."
             )
             try {
                 val bundle = withContext(Dispatchers.IO) {
@@ -851,7 +794,7 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                 }
                 appendLog(
                     LogCategory.SUCCESS,
-                    "Xuất kết quả thành công!\n• CSV: ${bundle.csvFile.name}\n• PDF: ${bundle.pdfFile.name}\nLưu tại thư mục: KetQuaChamThi"
+                    "Xuất kết quả thành công!\n• CSV: ${bundle.csvFile.name}\n• PDF: ${bundle.pdfFile.name}\nLưu tại: ./files/KetQuaChamThi"
                 )
             } catch (e: Exception) {
                 _uiState.update { it.copy(isExporting = false) }

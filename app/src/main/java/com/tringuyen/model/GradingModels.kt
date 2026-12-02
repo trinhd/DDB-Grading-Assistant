@@ -23,9 +23,8 @@ enum class StudentFilterTab(val title: String) {
 
 enum class MainNavTab(val title: String) {
     WORKSPACE("Chấm thi"),
-    ANSWER_KEY("Đáp án"),
     STATISTICS("Thống kê"),
-    LOGS("Nhật ký")
+    ABOUT("Giới thiệu")
 }
 
 enum class GradeStatus {

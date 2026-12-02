@@ -142,22 +142,22 @@ class GeminiCloudService {
 
             val systemPrompt = """
                 Bạn là Chuyên gia khảo thí và Giảng viên môn Cơ sở dữ liệu phân tán (Distributed Database Systems).
-                Nhiệm vụ của bạn là phân tích tài liệu ĐÁP ÁN & BAREM CHẤM THI được cung cấp để cố định danh sách các Mục chấm (từng Câu hỏi hoặc từng Ý nhỏ trong câu).
+                Nhiệm vụ của bạn là phân tích tài liệu ĐÁP ÁN & BAREM CHẤM THI được cung cấp để cố định danh sách các Câu hỏi / Ý nhỏ chấm điểm độc lập (ví dụ: Câu 1a, Câu 1b, Câu 1c, Câu 2a, Câu 2b...).
                 Yêu cầu bắt buộc:
-                1. Tách rõ từng câu hỏi hoặc từng ý chấm điểm độc lập (gọi chung là Mục chấm - RubricItem).
-                2. Cố định chính xác số điểm tối đa (maxScore) của từng mục chấm.
-                3. Trích xuất đầy đủ đáp án chuẩn (expectedAnswer), cách chấm điểm & quy tắc trừ điểm (gradingGuide), và các lưu ý châm chước (toleranceNotes).
+                1. Nếu trong một câu lớn (ví dụ "Câu 1 (5 điểm)") được chia thành các ý nhỏ a), b), c)... có điểm riêng (ví dụ "a) ... (1đ)", "b) ... (1đ)", "c) ... (3đ)"), BẮT BUỘC phải tách riêng từng ý thành các mục độc lập và đặt tên rõ ràng theo dạng "Câu 1a", "Câu 1b", "Câu 1c", "Câu 2a", "Câu 2b"... (KHÔNG gộp chung cả Câu 1 nếu có ý a, b, c).
+                2. Cố định chính xác số điểm tối đa (maxScore) của từng câu/ý (ví dụ Câu 1a: 1.0, Câu 1b: 1.0, Câu 1c: 3.0, Câu 2a: 3.0, Câu 2b: 2.0).
+                3. Trích xuất đầy đủ đáp án chuẩn (expectedAnswer), cách chấm điểm & quy tắc trừ điểm chi tiết (gradingGuide), và các lưu ý châm chước (toleranceNotes).
                 4. Lưu ý dặn dò thêm từ người chấm: "$userNotes"
                 5. Trả về đúng định dạng JSON chuẩn với cấu trúc:
                 {
                   "courseName": "Cơ sở dữ liệu phân tán",
                   "totalScore": 10.0,
-                  "generalInstructions": "Tóm tắt nguyên tắc chấm chung, quy tắc châm chước và lưu ý",
+                  "generalInstructions": "Tóm tắt lược đồ toàn cục, lược đồ phân mảnh, định vị và nguyên tắc chấm chung",
                   "items": [
                     {
-                      "id": "C1_1",
-                      "questionTitle": "Câu 1 - Ý 1.1: Tên nội dung câu hỏi",
-                      "maxScore": 2.0,
+                      "id": "Câu 1a",
+                      "questionTitle": "Câu 1a: Kiểm tra ngữ nghĩa câu truy vấn Q (đồ thị truy vấn)",
+                      "maxScore": 1.0,
                       "expectedAnswer": "Nội dung đáp án chuẩn chi tiết",
                       "gradingGuide": "Quy tắc cho điểm và các mức trừ điểm cụ thể",
                       "toleranceNotes": "Các trường hợp châm chước hoặc lưu ý đặc biệt"
@@ -183,7 +183,7 @@ class GeminiCloudService {
                     )
                 )
             } else if (renderedBitmaps.isNotEmpty()) {
-                renderedBitmaps.take(4).forEach { bmp ->
+                renderedBitmaps.take(10).forEach { bmp ->
                     val b64 = encodeBitmapToBase64(bmp, maxDim = 1400)
                     partsArray.put(
                         JSONObject().put(
@@ -226,10 +226,12 @@ class GeminiCloudService {
                 val rubricItems = mutableListOf<RubricItem>()
                 for (i in 0 until itemsArr.length()) {
                     val itemObj = itemsArr.optJSONObject(i) ?: continue
+                    val rawId = itemObj.optString("id", "Câu ${i + 1}").trim()
+                    val rawTitle = itemObj.optString("questionTitle", rawId).trim()
                     rubricItems.add(
                         RubricItem(
-                            id = itemObj.optString("id", "C${i + 1}"),
-                            questionTitle = itemObj.optString("questionTitle", "Câu ${i + 1}"),
+                            id = rawId.ifBlank { "Câu ${i + 1}" },
+                            questionTitle = rawTitle.ifBlank { rawId },
                             maxScore = itemObj.optDouble("maxScore", 1.0),
                             expectedAnswer = itemObj.optString("expectedAnswer", ""),
                             gradingGuide = itemObj.optString("gradingGuide", ""),
@@ -239,7 +241,7 @@ class GeminiCloudService {
                 }
 
                 if (rubricItems.isEmpty()) {
-                    throw IllegalStateException("Mô hình AI không trích xuất được mục chấm nào từ tài liệu.")
+                    throw IllegalStateException("Mô hình AI không trích xuất được câu hỏi nào từ tài liệu.")
                 }
 
                 val total = rubricItems.sumOf { it.maxScore }.let { if (it > 0) it else parsedObj.optDouble("totalScore", 10.0) }
@@ -258,42 +260,89 @@ class GeminiCloudService {
     }
 
     /**
-     * Phân tích cấu trúc đáp án cục bộ khi người dùng chưa nhập Gemini API Key
+     * Phân tích cấu trúc đáp án cục bộ (hỗ trợ tách Câu 1, Câu 2 và các ý nhỏ a), b), c)... kèm điểm số như (1đ), (3đ), (2.5 điểm))
      */
     fun parseAnswerKeyStructuredLocally(
         fileName: String,
         format: String,
         rawText: String
     ): AnswerKeyAnalysis {
-        val blocks = rawText.split(Regex("(?=\\n\\s*(?:\\[?Câu|Câu hỏi|Bài|Question|Mục)\\s*\\d+)", RegexOption.IGNORE_CASE))
+        val normalized = rawText.replace("\r\n", "\n")
+        val questionSplitRegex = Regex("(?=\\n\\s*(?:\\[?Câu|Câu hỏi|Bài|Question)\\s*\\d+)", RegexOption.IGNORE_CASE)
+        val majorBlocks = normalized.split(questionSplitRegex)
             .map { it.trim() }
-            .filter { it.length > 15 && (it.contains("Câu", true) || it.contains("điểm", true) || it.contains("đ)", true)) }
+            .filter { it.isNotBlank() }
 
-        if (blocks.isEmpty()) {
-            // Trả về một mục tổng hợp hoặc tách theo đoạn
-            val paragraphs = rawText.split(Regex("\\n\\s*\\n")).map { it.trim() }.filter { it.isNotBlank() }
-            val fallbackItems = paragraphs.take(6).mapIndexed { index, para ->
-                val scoreMatch = Regex("(\\d+(?:[.,]\\d+)?)\\s*(?:điểm|đ\\b)", RegexOption.IGNORE_CASE).find(para)
-                val maxScore = scoreMatch?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull() ?: 2.0
-                val firstLine = para.lines().first().take(75)
-                RubricItem(
-                    id = "C${index + 1}",
-                    questionTitle = if (firstLine.lowercase().startsWith("câu")) firstLine else "Câu ${index + 1}: $firstLine",
-                    maxScore = maxScore,
-                    expectedAnswer = para,
-                    gradingGuide = "Chấm sát theo nội dung đáp án và công thức đại số quan hệ / giao thức phân tán.",
-                    toleranceNotes = "Châm chước lỗi ký hiệu viết tay nếu đúng bản chất."
+        val extractedItems = mutableListOf<RubricItem>()
+        val majorNumRegex = Regex("^(?:\\[?Câu|Câu hỏi|Bài|Question)\\s*(\\d+)([a-zA-Z])?(?:\\s*\\((\\d+(?:[.,]\\d+)?)\\s*(?:điểm|đ)\\))?", RegexOption.IGNORE_CASE)
+        val subPartSplitRegex = Regex("(?=\\n\\s*([a-fA-F])\\)\\s+)")
+        val subHeaderRegex = Regex("^([a-fA-F])\\)\\s*(.+)")
+        val scoreInTextRegex = Regex("\\((\\d+(?:[.,]\\d+)?)\\s*(?:điểm|đ)\\)", RegexOption.IGNORE_CASE)
+
+        for (block in majorBlocks) {
+            val firstLine = block.lines().firstOrNull()?.trim().orEmpty()
+            val majorMatch = majorNumRegex.find(firstLine) ?: continue
+            val qNum = majorMatch.groupValues[1]
+            val inlineSub = majorMatch.groupValues[2]
+
+            // Kiểm tra xem trong Câu lớn này có các ý nhỏ a), b), c) không
+            val subBlocks = block.split(subPartSplitRegex).map { it.trim() }.filter { it.isNotBlank() }
+            val subMatches = subBlocks.filter { subHeaderRegex.containsMatchIn(it.lines().firstOrNull()?.trim().orEmpty()) }
+
+            if (inlineSub.isBlank() && subMatches.isNotEmpty()) {
+                for (subBlock in subMatches) {
+                    val lines = subBlock.lines().map { it.trim() }.filter { it.isNotBlank() }
+                    val subFirst = lines.firstOrNull().orEmpty()
+                    val sm = subHeaderRegex.find(subFirst) ?: continue
+                    val letter = sm.groupValues[1].lowercase()
+                    val titleBody = sm.groupValues[2].replace(scoreInTextRegex, "").trim()
+                    val scoreMatch = scoreInTextRegex.find(subFirst) ?: scoreInTextRegex.find(subBlock)
+                    val score = scoreMatch?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull() ?: 1.0
+                    val itemCode = "Câu ${qNum}${letter}"
+                    val answerLines = lines.drop(1).filter { !it.contains("Cách chấm", true) && !it.startsWith("-") }
+                    val guideLines = lines.drop(1).filter { it.contains("Cách chấm", true) || it.startsWith("-") || it.contains("Lưu ý", true) }
+
+                    extractedItems.add(
+                        RubricItem(
+                            id = itemCode,
+                            questionTitle = "$itemCode: ${titleBody.take(90).ifBlank { "Ý $letter của Câu $qNum" }}",
+                            maxScore = score,
+                            expectedAnswer = answerLines.joinToString("\n").ifBlank { subBlock },
+                            gradingGuide = guideLines.joinToString("\n").ifBlank { "Chấm theo đúng barem đáp án $itemCode." },
+                            toleranceNotes = "Châm chước trình bày viết tay nếu đúng bản chất CSDL phân tán."
+                        )
+                    )
+                }
+            } else {
+                val lines = block.lines().map { it.trim() }.filter { it.isNotBlank() }
+                val scoreMatch = scoreInTextRegex.find(firstLine) ?: scoreInTextRegex.find(block)
+                val score = scoreMatch?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull() ?: 2.0
+                val label = if (inlineSub.isNotBlank()) "Câu ${qNum}${inlineSub.lowercase()}" else "Câu $qNum"
+                val cleanHeader = firstLine.replace(scoreInTextRegex, "").trim()
+                val answerLines = lines.drop(1).filter { !it.contains("Cách chấm", true) && !it.contains("trừ điểm", true) }
+                val guideLines = lines.drop(1).filter { it.contains("Cách chấm", true) || it.contains("trừ điểm", true) || it.contains("Lưu ý", true) }
+
+                extractedItems.add(
+                    RubricItem(
+                        id = label,
+                        questionTitle = cleanHeader.take(95).ifBlank { label },
+                        maxScore = score,
+                        expectedAnswer = answerLines.joinToString("\n").ifBlank { block },
+                        gradingGuide = guideLines.joinToString("\n").ifBlank { "Chấm theo đúng các ý trong đáp án; trừ điểm tương ứng với các bước thiếu hoặc sai." },
+                        toleranceNotes = "Châm chước nếu sinh viên diễn đạt hoặc ký hiệu tương đương đúng bản chất."
+                    )
                 )
             }
-            val finalItems = if (fallbackItems.isNotEmpty()) fallbackItems else listOf(
-                RubricItem(
-                    id = "C1",
-                    questionTitle = "Câu 1: Nội dung đáp án từ $fileName",
-                    maxScore = 10.0,
-                    expectedAnswer = rawText.take(1500),
-                    gradingGuide = "Chấm theo barem đáp án",
-                    toleranceNotes = "Châm chước trình bày"
-                )
+        }
+
+        if (extractedItems.isEmpty()) {
+            val fallbackItem = RubricItem(
+                id = "Câu 1",
+                questionTitle = "Câu 1: Nội dung đáp án từ $fileName",
+                maxScore = 10.0,
+                expectedAnswer = rawText.take(1500),
+                gradingGuide = "Chấm sát theo nội dung đáp án",
+                toleranceNotes = "Châm chước trình bày"
             )
             return AnswerKeyAnalysis(
                 sourceFileName = fileName,
@@ -301,29 +350,9 @@ class GeminiCloudService {
                 analyzedAtTimestamp = System.currentTimeMillis(),
                 rawContent = rawText,
                 courseName = "Cơ sở dữ liệu phân tán",
-                totalScore = finalItems.sumOf { it.maxScore },
+                totalScore = 10.0,
                 generalInstructions = "Đã phân tích cấu trúc đáp án từ tập tin $fileName ($format).",
-                items = finalItems
-            )
-        }
-
-        val items = blocks.mapIndexed { idx, block ->
-            val lines = block.lines().map { it.trim() }.filter { it.isNotBlank() }
-            val header = lines.firstOrNull().orEmpty().removePrefix("[").replace("]", "")
-            val scoreMatch = Regex("(\\d+(?:[.,]\\d+)?)\\s*(?:điểm|đ\\b)", RegexOption.IGNORE_CASE).find(header)
-                ?: Regex("(\\d+(?:[.,]\\d+)?)\\s*(?:điểm|đ\\b)", RegexOption.IGNORE_CASE).find(block)
-            val maxScore = scoreMatch?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull() ?: 2.0
-
-            val answerLines = lines.drop(1).filter { !it.contains("Cách chấm", true) && !it.contains("trừ điểm", true) }
-            val guideLines = lines.drop(1).filter { it.contains("Cách chấm", true) || it.contains("trừ điểm", true) || it.contains("Châm chước", true) }
-
-            RubricItem(
-                id = "C${idx + 1}",
-                questionTitle = header.take(90).ifBlank { "Câu ${idx + 1}" },
-                maxScore = maxScore,
-                expectedAnswer = answerLines.joinToString("\n").ifBlank { block },
-                gradingGuide = guideLines.joinToString("\n").ifBlank { "Chấm theo đúng các ý trong đáp án; trừ điểm tương ứng với các bước bị thiếu hoặc sai ký hiệu." },
-                toleranceNotes = "Châm chước nếu sinh viên diễn đạt bằng lời hoặc ký hiệu tương đương đúng bản chất CSDL phân tán."
+                items = listOf(fallbackItem)
             )
         }
 
@@ -333,9 +362,9 @@ class GeminiCloudService {
             analyzedAtTimestamp = System.currentTimeMillis(),
             rawContent = rawText,
             courseName = "Cơ sở dữ liệu phân tán",
-            totalScore = items.sumOf { it.maxScore },
-            generalInstructions = "Phân tích đáp án hoàn tất với ${items.size} mục chấm cố định.",
-            items = items
+            totalScore = extractedItems.sumOf { it.maxScore },
+            generalInstructions = "Phân tích đáp án hoàn tất với ${extractedItems.size} câu hỏi/ý chấm cố định.",
+            items = extractedItems
         )
     }
 

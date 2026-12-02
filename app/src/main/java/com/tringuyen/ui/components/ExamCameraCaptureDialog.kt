@@ -21,6 +21,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -34,13 +35,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -50,13 +48,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -69,6 +65,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -78,15 +75,14 @@ import java.io.File
 
 /**
  * Bước 3: Khung chụp ảnh bài thi theo đúng tỷ lệ 4:3 của camera chính điện thoại.
- * - Cho phép người dùng chụp từng trang bài thi (chụp dọc hoặc chụp ngang đều được, có nút xoay khung/ảnh).
+ * - Cho phép người dùng chụp từng trang bài thi (chụp dọc hoặc chụp ngang đều được).
  * - Có nút xác nhận hoàn thành việc chụp.
- * - Các trang bài thi gốc được lưu trực tiếp vào AnhGocBaiLam/{MSSV}.
+ * - Các trang bài thi gốc được lưu trực tiếp vào ./files/AnhGocBaiLam/{MSSV}.
  */
 @Composable
 fun ExamCameraCaptureDialog(
     student: StudentRecord,
     onPageCaptured: (Bitmap) -> Unit,
-    onGenerateSamplePage: () -> Unit,
     onConfirmComplete: () -> Unit
 ) {
     BackHandler { onConfirmComplete() }
@@ -127,23 +123,23 @@ fun ExamCameraCaptureDialog(
         modifier = Modifier
             .fillMaxSize()
             .testTag("camera_capture_screen"),
-        color = Color(0xFF070B14)
+        color = MaterialTheme.colorScheme.background
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(16.dp),
+                .padding(14.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             // Thanh tiêu đề thông tin SV và thư mục lưu trữ
             Card(
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF111C33)),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(14.dp)) {
+                Column(modifier = Modifier.padding(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -151,36 +147,35 @@ fun ExamCameraCaptureDialog(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Chụp bài thi: ${student.fullName}",
+                                text = "Chụp bài: ${student.fullName}",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "MSSV: ${student.mssv} • Lưu tại: AnhGocBaiLam/${student.mssv}",
+                                text = "MSSV: ${student.mssv} • ./files/AnhGocBaiLam/${student.mssv}",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = Color(0xFF38BDF8)
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
                         FilledTonalButton(
                             onClick = { isLandscapeMode = !isLandscapeMode },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier.testTag("btn_toggle_capture_orientation")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.ScreenRotation,
                                 contentDescription = "Chế độ Dọc/Ngang",
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(16.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (isLandscapeMode) "Khung Ngang (4:3)" else "Khung Dọc (3:4)")
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (isLandscapeMode) "Ngang 4:3" else "Dọc 3:4")
                         }
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Đã chụp: ${student.originalImagePaths.size} trang bài làm. Hỗ trợ chụp tiếp các trang còn thiếu.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFCBD5E1)
-                    )
                 }
             }
 
@@ -189,7 +184,7 @@ fun ExamCameraCaptureDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .padding(vertical = 10.dp),
+                    .padding(vertical = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
                 val targetRatio = if (isLandscapeMode) (4f / 3f) else (3f / 4f)
@@ -198,7 +193,7 @@ fun ExamCameraCaptureDialog(
                         .fillMaxWidth()
                         .aspectRatio(targetRatio)
                         .clip(RoundedCornerShape(18.dp))
-                        .border(2.dp, Color(0xFF38BDF8), RoundedCornerShape(18.dp))
+                        .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(18.dp))
                         .background(Color(0xFF0F172A)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -227,7 +222,7 @@ fun ExamCameraCaptureDialog(
                                             imageCapture
                                         )
                                     }.onFailure { err ->
-                                        cameraErrorText = "Thiết bị/máy ảo không có camera vật lý khả dụng (${err.localizedMessage}). Bạn có thể bấm nút 'Tạo trang viết tay mẫu' bên dưới."
+                                        cameraErrorText = "Không tìm thấy camera vật lý (${err.localizedMessage}). Bạn có thể dùng nút 'Chọn ảnh' ở ngoài danh sách."
                                     }
                                 }, ContextCompat.getMainExecutor(ctx))
                                 previewView
@@ -255,7 +250,7 @@ fun ExamCameraCaptureDialog(
                             if (!hasCameraPermission) {
                                 Button(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
                                     Icon(Icons.Default.CameraAlt, contentDescription = null)
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
                                     Text("Cấp quyền Camera")
                                 }
                             }
@@ -281,13 +276,13 @@ fun ExamCameraCaptureDialog(
                 LazyRow(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     itemsIndexed(student.originalImagePaths) { idx, path ->
                         Box(
                             modifier = Modifier
-                                .size(width = 64.dp, height = 84.dp)
+                                .size(width = 60.dp, height = 80.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .border(1.5.dp, Color(0xFF10B981), RoundedCornerShape(8.dp))
                         ) {
@@ -316,91 +311,69 @@ fun ExamCameraCaptureDialog(
                 }
             }
 
-            // Cụm nút điều khiển: Chụp trang bài thi, Tạo trang mẫu (nếu chạy trên giả lập), và Xác nhận hoàn thành
-            Column(
+            // Cụm nút điều khiển: Chụp trang bài thi và Xong
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            if (hasCameraPermission && cameraErrorText == null && !isCapturing) {
-                                isCapturing = true
-                                imageCapture.takePicture(
-                                    ContextCompat.getMainExecutor(context),
-                                    object : ImageCapture.OnImageCapturedCallback() {
-                                        override fun onCaptureSuccess(image: ImageProxy) {
-                                            val bmp = imageProxyToBitmap(image, isLandscapeMode)
-                                            image.close()
-                                            isCapturing = false
-                                            if (bmp != null) {
-                                                onPageCaptured(bmp)
-                                            }
-                                        }
-
-                                        override fun onError(exception: ImageCaptureException) {
-                                            isCapturing = false
-                                            onGenerateSamplePage()
+                Button(
+                    onClick = {
+                        if (hasCameraPermission && cameraErrorText == null && !isCapturing) {
+                            isCapturing = true
+                            imageCapture.takePicture(
+                                ContextCompat.getMainExecutor(context),
+                                object : ImageCapture.OnImageCapturedCallback() {
+                                    override fun onCaptureSuccess(image: ImageProxy) {
+                                        val bmp = imageProxyToBitmap(image, isLandscapeMode)
+                                        image.close()
+                                        isCapturing = false
+                                        if (bmp != null) {
+                                            onPageCaptured(bmp)
                                         }
                                     }
-                                )
-                            } else {
-                                onGenerateSamplePage()
-                            }
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(52.dp)
-                            .testTag("btn_capture_exam_page"),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7))
-                    ) {
-                        if (isCapturing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                color = Color.White,
-                                strokeWidth = 2.dp
-                            )
-                        } else {
-                            Icon(Icons.Default.CameraAlt, contentDescription = "Chụp trang")
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Chụp trang ${student.originalImagePaths.size + 1}",
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
 
-                    OutlinedButton(
-                        onClick = onGenerateSamplePage,
-                        modifier = Modifier
-                            .height(52.dp)
-                            .testTag("btn_generate_sample_page")
-                    ) {
-                        Icon(
-                            Icons.Default.Description,
-                            contentDescription = "Trang viết tay mẫu",
-                            tint = Color(0xFF38BDF8)
+                                    override fun onError(exception: ImageCaptureException) {
+                                        isCapturing = false
+                                    }
+                                }
+                            )
+                        }
+                    },
+                    enabled = hasCameraPermission && cameraErrorText == null && !isCapturing,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .testTag("btn_capture_exam_page"),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                ) {
+                    if (isCapturing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = Color.White,
+                            strokeWidth = 2.dp
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Trang mẫu", color = Color(0xFF38BDF8))
+                    } else {
+                        Icon(Icons.Default.CameraAlt, contentDescription = "Chụp trang")
                     }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Chụp Tr.${student.originalImagePaths.size + 1}",
+                        fontWeight = FontWeight.Bold
+                    )
                 }
 
                 Button(
                     onClick = onConfirmComplete,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
+                        .weight(1f)
+                        .height(50.dp)
                         .testTag("btn_confirm_complete_capture"),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
                 ) {
                     Icon(Icons.Default.CheckCircle, contentDescription = "Hoàn thành chụp")
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Xác nhận hoàn thành chụp (${student.originalImagePaths.size} trang)",
+                        text = "Xong (${student.originalImagePaths.size} tr)",
                         fontWeight = FontWeight.Bold
                     )
                 }

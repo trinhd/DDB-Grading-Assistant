@@ -176,8 +176,8 @@ fun GradedPaperInspectorDialog(
                                 contentDescription = "Vẽ lại thông tin chấm",
                                 modifier = Modifier.size(18.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Vẽ lại khung")
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Vẽ lại")
                         }
                     }
                 }
@@ -201,7 +201,7 @@ fun GradedPaperInspectorDialog(
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text(
-                                text = "Thư mục lưu: AnhBaiLamDaCham/${student.mssv}",
+                                text = "Thư mục lưu: ./files/AnhBaiLamDaCham/${student.mssv}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -361,8 +361,8 @@ fun GradedPaperInspectorDialog(
                                     contentDescription = "Nhật ký kỹ thuật",
                                     modifier = Modifier.size(16.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (showTechnicalLog) "Ẩn nhật ký kỹ thuật" else "Xem nhật ký chấm")
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(if (showTechnicalLog) "Ẩn NK" else "Xem NK")
                             }
                         }
                     }
@@ -371,7 +371,7 @@ fun GradedPaperInspectorDialog(
                         item {
                             Card(
                                 colors = CardDefaults.cardColors(
-                                    containerColor = Color(0xFF0B1120)
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant
                                 ),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.fillMaxWidth()
@@ -379,7 +379,7 @@ fun GradedPaperInspectorDialog(
                                 Text(
                                     text = result.technicalLog,
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = Color(0xFF38BDF8),
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.padding(14.dp)
                                 )
                             }
