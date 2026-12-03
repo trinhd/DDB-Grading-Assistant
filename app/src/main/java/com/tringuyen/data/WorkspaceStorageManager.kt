@@ -80,7 +80,10 @@ class WorkspaceStorageManager(private val context: Context) {
         val availableModels: List<String>,
         val userGradingNotes: String,
         val themeMode: ThemeMode,
-        val isSettingsVisible: Boolean
+        val isSettingsVisible: Boolean,
+        val totalProcessInputTokens: Long = 0L,
+        val totalProcessOutputTokens: Long = 0L,
+        val totalProcessCachedInputTokens: Long = 0L
     )
 
     fun saveSessionConfig(config: SessionConfig) {
@@ -94,6 +97,9 @@ class WorkspaceStorageManager(private val context: Context) {
                 put("userGradingNotes", config.userGradingNotes)
                 put("themeMode", config.themeMode.name)
                 put("isSettingsVisible", config.isSettingsVisible)
+                put("totalProcessInputTokens", config.totalProcessInputTokens)
+                put("totalProcessOutputTokens", config.totalProcessOutputTokens)
+                put("totalProcessCachedInputTokens", config.totalProcessCachedInputTokens)
             }
             sessionConfigFile.writeText(obj.toString(2), Charsets.UTF_8)
         }
@@ -107,13 +113,17 @@ class WorkspaceStorageManager(private val context: Context) {
                 availableModels = listOf(
                     "gemini-2.5-flash",
                     "gemini-2.5-pro",
+                    "gemini-2.5-flash-lite",
                     "gemini-2.0-flash",
                     "gemini-1.5-pro",
                     "gemini-1.5-flash"
                 ),
                 userGradingNotes = "Châm chước lỗi ký hiệu nếu đúng bản chất CSDL phân tán. Kiểm tra kỹ ký hiệu đại số quan hệ, cây truy vấn tối ưu và mức độ trong suốt phân đoạn / ánh xạ địa phương.",
                 themeMode = ThemeMode.SYSTEM,
-                isSettingsVisible = true
+                isSettingsVisible = true,
+                totalProcessInputTokens = 0L,
+                totalProcessOutputTokens = 0L,
+                totalProcessCachedInputTokens = 0L
             )
         }
         return runCatching {
@@ -125,7 +135,7 @@ class WorkspaceStorageManager(private val context: Context) {
                 if (m.isNotBlank()) models.add(m)
             }
             if (models.isEmpty()) {
-                models.addAll(listOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"))
+                models.addAll(listOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite", "gemini-2.0-flash"))
             }
             val savedKey = obj.optString("apiKey", "")
             SessionConfig(
@@ -139,7 +149,10 @@ class WorkspaceStorageManager(private val context: Context) {
                 themeMode = runCatching {
                     ThemeMode.valueOf(obj.optString("themeMode", ThemeMode.SYSTEM.name))
                 }.getOrDefault(ThemeMode.SYSTEM),
-                isSettingsVisible = obj.optBoolean("isSettingsVisible", true)
+                isSettingsVisible = obj.optBoolean("isSettingsVisible", true),
+                totalProcessInputTokens = obj.optLong("totalProcessInputTokens", 0L).coerceAtLeast(0L),
+                totalProcessOutputTokens = obj.optLong("totalProcessOutputTokens", 0L).coerceAtLeast(0L),
+                totalProcessCachedInputTokens = obj.optLong("totalProcessCachedInputTokens", 0L).coerceAtLeast(0L)
             )
         }.getOrElse {
             SessionConfig(
@@ -148,7 +161,10 @@ class WorkspaceStorageManager(private val context: Context) {
                 availableModels = listOf("gemini-2.5-flash", "gemini-2.5-pro"),
                 userGradingNotes = "",
                 themeMode = ThemeMode.SYSTEM,
-                isSettingsVisible = true
+                isSettingsVisible = true,
+                totalProcessInputTokens = 0L,
+                totalProcessOutputTokens = 0L,
+                totalProcessCachedInputTokens = 0L
             )
         }
     }

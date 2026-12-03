@@ -12,6 +12,7 @@ import com.tringuyen.model.RubricItem
 import com.tringuyen.model.StudentRecord
 import java.io.File
 import java.io.FileOutputStream
+import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -37,7 +38,9 @@ object ExportReportGenerator {
     fun exportCsvAndPdf(
         students: List<StudentRecord>,
         answerKey: AnswerKeyAnalysis,
-        storageManager: WorkspaceStorageManager
+        storageManager: WorkspaceStorageManager,
+        totalProcessInputTokens: Long = 0L,
+        totalProcessOutputTokens: Long = 0L
     ): ExportBundleResult {
         val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
         val outDir = storageManager.ketQuaChamThiDir
@@ -46,7 +49,14 @@ object ExportReportGenerator {
         val pdfFile = File(outDir, "BaoCaoChamThi_$ts.pdf")
 
         writeResultsCsv(csvFile, students, answerKey)
-        writeStatisticsPdf(pdfFile, students, answerKey, ts)
+        writeStatisticsPdf(
+            pdfFile = pdfFile,
+            students = students,
+            answerKey = answerKey,
+            timestampStr = ts,
+            totalProcessInputTokens = totalProcessInputTokens,
+            totalProcessOutputTokens = totalProcessOutputTokens
+        )
 
         return ExportBundleResult(
             csvFile = csvFile,
@@ -128,7 +138,9 @@ object ExportReportGenerator {
         pdfFile: File,
         students: List<StudentRecord>,
         answerKey: AnswerKeyAnalysis,
-        timestampStr: String
+        timestampStr: String,
+        totalProcessInputTokens: Long = 0L,
+        totalProcessOutputTokens: Long = 0L
     ) {
         val doc = PdfDocument()
         val pageWidth = 595 // Chuẩn A4 (595 x 842 pt)
@@ -143,13 +155,28 @@ object ExportReportGenerator {
         val verifyCount = gradedStudents.count { st ->
             st.gradingResult?.itemEvaluations?.any { it.needsVerification } == true
         }
+        val effectiveInputTokens = maxOf(
+            totalProcessInputTokens,
+            gradedStudents.sumOf { it.gradingResult?.inputTokens?.toLong() ?: 0L } + answerKey.inputTokens.toLong()
+        )
+        val effectiveOutputTokens = maxOf(
+            totalProcessOutputTokens,
+            gradedStudents.sumOf { it.gradingResult?.outputTokens?.toLong() ?: 0L } + answerKey.outputTokens.toLong()
+        )
 
         // =================== TRANG 1: TỔNG QUAN & BIỂU ĐỒ PHỔ ĐIỂM THI + BIỂU ĐỒ TỪNG MỤC CHẤM ===================
         val pageInfo1 = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 1).create()
         val page1 = doc.startPage(pageInfo1)
         val c1 = page1.canvas
 
-        drawPdfHeader(c1, pageWidth, answerKey, timestampStr)
+        drawPdfHeader(
+            canvas = c1,
+            pageWidth = pageWidth,
+            answerKey = answerKey,
+            timestampStr = timestampStr,
+            totalInputTokens = effectiveInputTokens,
+            totalOutputTokens = effectiveOutputTokens
+        )
 
         // Khung KPI tổng quan
         val kpiTop = 98f
@@ -197,7 +224,14 @@ object ExportReportGenerator {
         val page2 = doc.startPage(pageInfo2)
         val c2 = page2.canvas
 
-        drawPdfHeader(c2, pageWidth, answerKey, timestampStr)
+        drawPdfHeader(
+            canvas = c2,
+            pageWidth = pageWidth,
+            answerKey = answerKey,
+            timestampStr = timestampStr,
+            totalInputTokens = effectiveInputTokens,
+            totalOutputTokens = effectiveOutputTokens
+        )
 
         // Bảng phân phối phổ điểm chi tiết của từng Mục chấm
         var currentY = 102f
@@ -232,34 +266,44 @@ object ExportReportGenerator {
         canvas: Canvas,
         pageWidth: Int,
         answerKey: AnswerKeyAnalysis,
-        timestampStr: String
+        timestampStr: String,
+        totalInputTokens: Long,
+        totalOutputTokens: Long
     ) {
         val headerBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#0F172A")
             style = Paint.Style.FILL
         }
-        canvas.drawRect(0f, 0f, pageWidth.toFloat(), 82f, headerBg)
+        canvas.drawRect(0f, 0f, pageWidth.toFloat(), 86f, headerBg)
 
         val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#38BDF8")
-            textSize = 16f
+            textSize = 15.5f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
-        canvas.drawText("BÁO CÁO THỐNG KÊ KẾT QUẢ CHẤM THI - DDB GRADING ASSISTANT", 36f, 30f, titlePaint)
+        canvas.drawText("BÁO CÁO THỐNG KÊ KẾT QUẢ CHẤM THI - DDB GRADING ASSISTANT", 36f, 28f, titlePaint)
 
         val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 11f
+            textSize = 10.5f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
         }
         canvas.drawText(
             "Môn học: ${answerKey.courseName}  |  Đáp án: ${answerKey.sourceFileName} (${answerKey.items.size} mục chấm)",
             36f,
-            50f,
+            48f,
             subPaint
         )
+        val totalTokens = totalInputTokens + totalOutputTokens
+        val nf = NumberFormat.getIntegerInstance(Locale.US)
         subPaint.color = Color.parseColor("#94A3B8")
-        canvas.drawText("Mã phiên xuất báo cáo: $timestampStr", 36f, 68f, subPaint)
+        subPaint.textSize = 9.5f
+        canvas.drawText(
+            "Mã phiên: $timestampStr  |  Token toàn quá trình — Input: ${nf.format(totalInputTokens)}  •  Output: ${nf.format(totalOutputTokens)}  •  Tổng: ${nf.format(totalTokens)}",
+            36f,
+            68f,
+            subPaint
+        )
     }
 
     private fun drawSummaryKpiCards(

@@ -191,7 +191,7 @@ fun AboutTab() {
                     AboutInfoRow(
                         icon = Icons.Default.Email,
                         label = "Liên hệ",
-                        value = "tringuyen@uit.edu.vn",
+                        value = "tringuyen@uit.edu.vn\nduytri1009@gmail.com",
                         tag = "about_contact"
                     )
 

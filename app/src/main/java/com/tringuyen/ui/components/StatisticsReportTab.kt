@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -68,6 +69,9 @@ import java.util.Locale
 fun StatisticsReportTab(
     students: List<StudentRecord>,
     answerKey: AnswerKeyAnalysis?,
+    totalProcessInputTokens: Long,
+    totalProcessOutputTokens: Long,
+    totalProcessCachedInputTokens: Long = 0L,
     isExporting: Boolean,
     lastExportedCsvPath: String?,
     lastExportedPdfPath: String?,
@@ -221,6 +225,32 @@ fun StatisticsReportTab(
             }
         }
 
+        // Thống kê Token Input / Output / Tổng (Input + Output) của toàn bộ quá trình thi
+        item {
+            val examsInputSum = gradedStudents.sumOf { it.gradingResult?.inputTokens?.toLong() ?: 0L }
+            val examsOutputSum = gradedStudents.sumOf { it.gradingResult?.outputTokens?.toLong() ?: 0L }
+            val examsCachedSum = gradedStudents.sumOf { it.gradingResult?.cachedInputTokens?.toLong() ?: 0L }
+            val keyInput = answerKey?.inputTokens?.toLong() ?: 0L
+            val keyOutput = answerKey?.outputTokens?.toLong() ?: 0L
+            val keyCached = answerKey?.cachedInputTokens?.toLong() ?: 0L
+            val effInput = maxOf(totalProcessInputTokens, examsInputSum + keyInput)
+            val effOutput = maxOf(totalProcessOutputTokens, examsOutputSum + keyOutput)
+            val effCached = maxOf(totalProcessCachedInputTokens, examsCachedSum + keyCached)
+
+            ProcessTokenStatsCard(
+                totalInputTokens = effInput,
+                totalOutputTokens = effOutput,
+                totalCachedInputTokens = effCached,
+                examsInputTokens = examsInputSum,
+                examsOutputTokens = examsOutputSum,
+                gradedCount = gradedStudents.size,
+                answerKeyInputTokens = keyInput,
+                answerKeyOutputTokens = keyOutput,
+                atomicCriteriaCount = answerKey?.totalAtomicCriteriaCount ?: 0,
+                gradingStep = answerKey?.gradingStep ?: 0.25
+            )
+        }
+
         // Biểu đồ 1: Phổ điểm thi toàn lớp (Histogram 5 nhóm học lực)
         item {
             OverallScoreDistributionCard(scores = scores, totalMax = totalMax)
@@ -278,6 +308,159 @@ private fun StatKpiCard(
                 text = sub,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProcessTokenStatsCard(
+    totalInputTokens: Long,
+    totalOutputTokens: Long,
+    totalCachedInputTokens: Long,
+    examsInputTokens: Long,
+    examsOutputTokens: Long,
+    gradedCount: Int,
+    answerKeyInputTokens: Long,
+    answerKeyOutputTokens: Long,
+    atomicCriteriaCount: Int,
+    gradingStep: Double
+) {
+    val grandTotal = totalInputTokens + totalOutputTokens
+    val examsTotal = examsInputTokens + examsOutputTokens
+    val avgPerExam = if (gradedCount > 0) examsTotal / gradedCount else 0L
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+                shape = RoundedCornerShape(16.dp)
+            )
+            .testTag("stats_process_tokens_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.DataUsage,
+                    contentDescription = "Thống kê Token AI",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Thống Kê Token AI (Toàn Bộ Quá Trình Thi)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TokenMetricBox(
+                    modifier = Modifier.weight(1f),
+                    label = "Token Input tổng",
+                    value = formatTokenCount(totalInputTokens),
+                    accent = MaterialTheme.colorScheme.primary
+                )
+                TokenMetricBox(
+                    modifier = Modifier.weight(1f),
+                    label = "Token Output tổng",
+                    value = formatTokenCount(totalOutputTokens),
+                    accent = MaterialTheme.colorScheme.secondary
+                )
+                TokenMetricBox(
+                    modifier = Modifier.weight(1f),
+                    label = "Tổng (In + Out)",
+                    value = formatTokenCount(grandTotal),
+                    accent = GradeGreenCorrect
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = "• Chấm bài ($gradedCount bài): In ${formatTokenCount(examsInputTokens)} | Out ${formatTokenCount(examsOutputTokens)} | Tổng ${formatTokenCount(examsTotal)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (totalCachedInputTokens > 0L) {
+                        Text(
+                            text = "• Token Input trúng Context Cache (Prefix Stability): ${formatTokenCount(totalCachedInputTokens)} token",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = GradeGreenCorrect
+                        )
+                    }
+                    if (gradedCount > 0) {
+                        Text(
+                            text = "• Trung bình mỗi bài đã chấm: ~${formatTokenCount(avgPerExam)} token/bài",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (answerKeyInputTokens + answerKeyOutputTokens > 0L) {
+                        Text(
+                            text = "• Phân tích & Nén Atomic Rubric: In ${formatTokenCount(answerKeyInputTokens)} | Out ${formatTokenCount(answerKeyOutputTokens)} | Tổng ${formatTokenCount(answerKeyInputTokens + answerKeyOutputTokens)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = "• Kỹ thuật tối ưu đang bật: Atomic Rubric ($atomicCriteriaCount tiêu chí, bước ${formatScoreVal(gradingStep)}đ) • Prefix Stability • Bằng chứng trước - Điểm sau • temp = 0.0",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TokenMetricBox(
+    modifier: Modifier = Modifier,
+    label: String,
+    value: String,
+    accent: Color
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(10.dp),
+        color = accent.copy(alpha = 0.1f)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = accent,
+                maxLines = 1
             )
         }
     }

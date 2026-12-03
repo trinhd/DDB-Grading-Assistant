@@ -27,11 +27,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.EditNote
@@ -44,7 +44,6 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Visibility
@@ -224,26 +223,85 @@ fun GradingWorkspaceTab(
                         }
                     }
 
+                    val selectedModelVisual = remember(uiState.selectedModel) {
+                        describeAiModel(uiState.selectedModel)
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "AI: ${uiState.selectedModel}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = GradeGreenCorrect,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.weight(1f)
-                        )
+                        ) {
+                            Icon(
+                                imageVector = selectedModelVisual.icon,
+                                contentDescription = "Biểu tượng mô hình AI",
+                                tint = selectedModelVisual.tint,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = "${uiState.selectedModel} (${selectedModelVisual.tierBadge})",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = selectedModelVisual.tint,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Đã chấm: $gradedCount/${allStudents.size} SV",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurface,
                             fontWeight = FontWeight.Bold
                         )
+                    }
+
+                    // Thống kê Token toàn bộ quá trình thi (Input, Output, Tổng)
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("workspace_total_tokens_bar")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.DataUsage,
+                                    contentDescription = "Tổng Token toàn bộ quá trình thi",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "Token cả kỳ thi:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            val cacheBadge = if (uiState.totalProcessCachedInputTokens > 0L) {
+                                " (Cache: ${formatTokenCount(uiState.totalProcessCachedInputTokens)})"
+                            } else ""
+                            Text(
+                                text = "In ${formatTokenCount(uiState.totalProcessInputTokens)}$cacheBadge • Out ${formatTokenCount(uiState.totalProcessOutputTokens)} • Tổng ${formatTokenCount(uiState.totalProcessTokens)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -430,85 +488,170 @@ private fun SettingsAndImportSection(
                     .testTag("input_gemini_api_key")
             )
 
-            // Nút Quét MH + Combobox chọn mô hình AI
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ExposedDropdownMenuBox(
-                    expanded = modelDropdownExpanded,
-                    onExpandedChange = { modelDropdownExpanded = !modelDropdownExpanded },
-                    modifier = Modifier.weight(1f)
+            // Nút Quét MH + Combobox chọn mô hình AI với icon chính xác và từ khóa mô tả ngắn gọn
+            val activeModelInfo = remember(uiState.selectedModel) {
+                describeAiModel(uiState.selectedModel)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedTextField(
-                        value = uiState.selectedModel,
-                        onValueChange = {},
-                        readOnly = true,
-                        singleLine = true,
-                        label = { Text("Mô hình AI (${uiState.availableModels.size})") },
-                        leadingIcon = {
-                            Icon(Icons.Default.SmartToy, contentDescription = "Mô hình AI")
-                        },
-                        trailingIcon = {
-                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = modelDropdownExpanded)
-                        },
-                        modifier = Modifier
-                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                            .fillMaxWidth()
-                            .testTag("combobox_select_model")
-                    )
-
-                    ExposedDropdownMenu(
+                    ExposedDropdownMenuBox(
                         expanded = modelDropdownExpanded,
-                        onDismissRequest = { modelDropdownExpanded = false }
+                        onExpandedChange = { modelDropdownExpanded = !modelDropdownExpanded },
+                        modifier = Modifier.weight(1f)
                     ) {
-                        uiState.availableModels.forEach { modelName ->
-                            DropdownMenuItem(
-                                text = {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            Icons.Default.AutoAwesome,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(modelName)
+                        OutlinedTextField(
+                            value = uiState.selectedModel,
+                            onValueChange = {},
+                            readOnly = true,
+                            singleLine = true,
+                            label = { Text("Mô hình AI (${uiState.availableModels.size})") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = activeModelInfo.icon,
+                                    contentDescription = "Biểu tượng ${activeModelInfo.tierBadge}",
+                                    tint = activeModelInfo.tint
+                                )
+                            },
+                            trailingIcon = {
+                                ExposedDropdownMenuDefaults.TrailingIcon(expanded = modelDropdownExpanded)
+                            },
+                            modifier = Modifier
+                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                .fillMaxWidth()
+                                .testTag("combobox_select_model")
+                        )
+
+                        ExposedDropdownMenu(
+                            expanded = modelDropdownExpanded,
+                            onDismissRequest = { modelDropdownExpanded = false }
+                        ) {
+                            uiState.availableModels.forEach { modelName ->
+                                val modelInfo = describeAiModel(modelName)
+                                val isSelected = modelName == uiState.selectedModel
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 2.dp)
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = modelInfo.tint.copy(alpha = 0.14f),
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = modelInfo.icon,
+                                                        contentDescription = modelInfo.tierBadge,
+                                                        modifier = Modifier.size(18.dp),
+                                                        tint = modelInfo.tint
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = modelName,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false)
+                                                    )
+                                                    Surface(
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = modelInfo.tint.copy(alpha = 0.16f)
+                                                    ) {
+                                                        Text(
+                                                            text = modelInfo.tierBadge,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = modelInfo.tint,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
+                                                Text(
+                                                    text = modelInfo.shortKeywords,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onClick = {
+                                        onSelectModel(modelName)
+                                        modelDropdownExpanded = false
                                     }
-                                },
-                                onClick = {
-                                    onSelectModel(modelName)
-                                    modelDropdownExpanded = false
-                                }
+                                )
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = onScanModels,
+                        enabled = !uiState.isScanningModels,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .height(54.dp)
+                            .testTag("btn_scan_models")
+                    ) {
+                        if (uiState.isScanningModels) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                Icons.Default.CloudSync,
+                                contentDescription = "Quét mô hình",
+                                modifier = Modifier.size(18.dp)
                             )
                         }
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("Quét MH", maxLines = 1)
                     }
                 }
 
-                Button(
-                    onClick = onScanModels,
-                    enabled = !uiState.isScanningModels,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier
-                        .height(54.dp)
-                        .testTag("btn_scan_models")
+                // Dòng từ khóa ngắn gọn của mô hình đang chọn
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(start = 4.dp)
                 ) {
-                    if (uiState.isScanningModels) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Icon(
-                            Icons.Default.CloudSync,
-                            contentDescription = "Quét mô hình",
-                            modifier = Modifier.size(18.dp)
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = activeModelInfo.tint.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = activeModelInfo.tierBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = activeModelInfo.tint,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text("Quét MH", maxLines = 1)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = activeModelInfo.shortKeywords,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
@@ -647,59 +790,63 @@ private fun AnswerKeyQuestionsSummaryBox(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (isAnalyzing) {
-                            "Đang phân tích câu hỏi & thang điểm..."
-                        } else if (answerKey != null) {
-                            "Đã nhận diện ${answerKey.items.size} câu hỏi (Tổng: ${formatScoreShort(answerKey.totalScore)}đ)"
-                        } else {
-                            "Chưa nhận diện câu hỏi (Hãy nhập file Đáp án)"
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-
-            if (answerKey != null && answerKey.items.isNotEmpty()) {
-                val summaryLine = answerKey.items.joinToString("  •  ") { item ->
-                    val label = extractCompactQuestionLabel(item.id, item.questionTitle)
-                    "$label: ${formatScoreShort(item.maxScore)}đ"
-                }
-                Text(
-                    text = summaryLine,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                    modifier = Modifier.padding(top = 2.dp)
-                ) {
-                    answerKey.items.forEach { item ->
-                        val label = extractCompactQuestionLabel(item.id, item.questionTitle)
-                        val detailTitle = item.questionTitle
-                            .removePrefix(label)
-                            .removePrefix(":")
-                            .removePrefix("-")
-                            .trim()
                         Text(
-                            text = buildString {
-                                append("• $label (${formatScoreShort(item.maxScore)} điểm)")
-                                if (detailTitle.isNotBlank() && !detailTitle.equals(label, ignoreCase = true)) {
-                                    append(": $detailTitle")
-                                }
+                            text = if (isAnalyzing) {
+                                "Đang nén Đáp án thành Atomic Rubric JSON (bước 0.25đ)..."
+                            } else if (answerKey != null) {
+                                "Atomic Rubric: ${answerKey.items.size} câu/ý • ${answerKey.totalAtomicCriteriaCount} tiêu chí nguyên tử (Bước ${formatScoreShort(answerKey.gradingStep)}đ • Tổng ${formatScoreShort(answerKey.totalScore)}đ)"
+                            } else {
+                                "Chưa nhận diện câu hỏi (Hãy nhập file Đáp án)"
                             },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
-            }
+
+                if (answerKey != null && answerKey.items.isNotEmpty()) {
+                    val summaryLine = answerKey.items.joinToString("  •  ") { item ->
+                        val label = extractCompactQuestionLabel(item.id, item.questionTitle)
+                        "$label: ${formatScoreShort(item.maxScore)}đ"
+                    }
+                    Text(
+                        text = summaryLine,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(top = 2.dp)
+                    ) {
+                        answerKey.items.forEach { item ->
+                            val label = extractCompactQuestionLabel(item.id, item.questionTitle)
+                            val detailTitle = item.questionTitle
+                                .removePrefix(label)
+                                .removePrefix(":")
+                                .removePrefix("-")
+                                .trim()
+                            val criteriaCount = item.atomicCriteria.size.coerceAtLeast(1)
+                            val criteriaPreview = if (item.atomicCriteria.isNotEmpty()) {
+                                " [" + item.atomicCriteria.joinToString(", ") { "${it.cId}: ${formatScoreShort(it.points)}đ" } + "]"
+                            } else ""
+                            Text(
+                                text = buildString {
+                                    append("• $label (${formatScoreShort(item.maxScore)}đ • $criteriaCount tiêu chí)$criteriaPreview")
+                                    if (detailTitle.isNotBlank() && !detailTitle.equals(label, ignoreCase = true)) {
+                                        append(" — $detailTitle")
+                                    }
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
         }
     }
 }
@@ -1103,6 +1250,54 @@ private fun StudentExamCard(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+
+            // Hiển thị thông tin Token Input / Output / Tổng của từng bài thi đã chấm
+            if (result != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                val modelVisual = remember(result.modelUsed) { describeAiModel(result.modelUsed) }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("student_tokens_${student.mssv}")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = modelVisual.icon,
+                                contentDescription = result.modelUsed,
+                                tint = modelVisual.tint,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Token:",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        val cachedPart = if (result.cachedInputTokens > 0) {
+                            " (Cache ${formatTokenCount(result.cachedInputTokens)})"
+                        } else ""
+                        Text(
+                            text = "In ${formatTokenCount(result.inputTokens)}$cachedPart • Out ${formatTokenCount(result.outputTokens)} • Tổng ${formatTokenCount(result.totalTokens)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

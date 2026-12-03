@@ -320,6 +320,9 @@ fun DdbGradingAssistantApp(
                     StatisticsReportTab(
                         students = uiState.students,
                         answerKey = uiState.answerKeyAnalysis,
+                        totalProcessInputTokens = uiState.totalProcessInputTokens,
+                        totalProcessOutputTokens = uiState.totalProcessOutputTokens,
+                        totalProcessCachedInputTokens = uiState.totalProcessCachedInputTokens,
                         isExporting = uiState.isExporting,
                         lastExportedCsvPath = uiState.lastExportedCsvPath,
                         lastExportedPdfPath = uiState.lastExportedPdfPath,

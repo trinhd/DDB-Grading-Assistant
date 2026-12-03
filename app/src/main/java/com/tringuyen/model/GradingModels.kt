@@ -34,7 +34,48 @@ enum class GradeStatus {
 }
 
 /**
- * Mục chấm (Câu hỏi hoặc từng Ý trong câu nếu có ghi trong đáp án)
+ * Tiêu chí chấm điểm nguyên tử (Atomic Rubric Criterion - bước nhảy 0.25đ hoặc 0.5đ)
+ * Giúp cắt bỏ 60%–80% văn bản thừa và biến tác vụ chấm thi tự luận thành kiểm tra checklist nhất quán.
+ */
+data class AtomicCriterion(
+    val cId: String,
+    val points: Double,
+    val requirement: String,
+    val acceptedVariants: List<String> = emptyList(),
+    val deductionRule: String = ""
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("c_id", cId)
+        put("points", points)
+        put("requirement", requirement)
+        val arr = JSONArray()
+        acceptedVariants.forEach { arr.put(it) }
+        put("accepted_variants", arr)
+        put("deduction_rule", deductionRule)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject, fallbackId: String = "C1_1"): AtomicCriterion {
+            val variantsArr = obj.optJSONArray("accepted_variants") ?: JSONArray()
+            val variants = mutableListOf<String>()
+            for (i in 0 until variantsArr.length()) {
+                val v = variantsArr.optString(i).trim()
+                if (v.isNotBlank()) variants.add(v)
+            }
+            return AtomicCriterion(
+                cId = obj.optString("c_id", obj.optString("cId", fallbackId)).ifBlank { fallbackId },
+                points = obj.optDouble("points", 0.25).coerceAtLeast(0.25),
+                requirement = obj.optString("requirement", ""),
+                acceptedVariants = variants,
+                deductionRule = obj.optString("deduction_rule", obj.optString("deductionRule", ""))
+            )
+        }
+    }
+}
+
+/**
+ * Mục chấm (Câu hỏi hoặc từng Ý trong câu nếu có ghi trong đáp án),
+ * tích hợp danh sách tiêu chí nguyên tử (atomicCriteria) để nén token tối đa khi gửi prompt chấm bài.
  */
 data class RubricItem(
     val id: String,
@@ -42,7 +83,8 @@ data class RubricItem(
     val maxScore: Double,
     val expectedAnswer: String,
     val gradingGuide: String, // Cách chấm điểm: trừ điểm, châm chước, lưu ý
-    val toleranceNotes: String
+    val toleranceNotes: String,
+    val atomicCriteria: List<AtomicCriterion> = emptyList()
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -51,22 +93,61 @@ data class RubricItem(
         put("expectedAnswer", expectedAnswer)
         put("gradingGuide", gradingGuide)
         put("toleranceNotes", toleranceNotes)
+        val cArr = JSONArray()
+        atomicCriteria.forEach { cArr.put(it.toJson()) }
+        put("atomicCriteria", cArr)
+    }
+
+    /**
+     * Bản JSON nén cô đọng (Atomic Rubric JSON) chỉ chứa các tiêu chí nguyên tử và quy tắc trừ điểm cốt lõi,
+     * dùng để đặt vào phần đầu bất biến (Prefix Stability) khi chấm hàng loạt, cắt giảm 60%-80% token thừa.
+     */
+    fun toCompactAtomicRubricJson(): JSONObject = JSONObject().apply {
+        put("q_id", id)
+        put("title", questionTitle.take(110))
+        put("max_score", maxScore)
+        val cArr = JSONArray()
+        if (atomicCriteria.isNotEmpty()) {
+            atomicCriteria.forEach { cArr.put(it.toJson()) }
+        } else {
+            cArr.put(
+                JSONObject().apply {
+                    put("c_id", "${id}_1")
+                    put("points", maxScore)
+                    put("requirement", expectedAnswer.take(240))
+                    put("accepted_variants", JSONArray().put(toleranceNotes.take(140)))
+                    put("deduction_rule", gradingGuide.take(200))
+                }
+            )
+        }
+        put("criteria", cArr)
     }
 
     companion object {
-        fun fromJson(obj: JSONObject): RubricItem = RubricItem(
-            id = obj.optString("id", "C1"),
-            questionTitle = obj.optString("questionTitle", "Câu 1"),
-            maxScore = obj.optDouble("maxScore", 1.0),
-            expectedAnswer = obj.optString("expectedAnswer", ""),
-            gradingGuide = obj.optString("gradingGuide", ""),
-            toleranceNotes = obj.optString("toleranceNotes", "")
-        )
+        fun fromJson(obj: JSONObject): RubricItem {
+            val id = obj.optString("id", obj.optString("q_id", "C1"))
+            val cArr = obj.optJSONArray("atomicCriteria") ?: obj.optJSONArray("criteria") ?: JSONArray()
+            val criteriaList = mutableListOf<AtomicCriterion>()
+            for (i in 0 until cArr.length()) {
+                cArr.optJSONObject(i)?.let {
+                    criteriaList.add(AtomicCriterion.fromJson(it, "${id}_${i + 1}"))
+                }
+            }
+            return RubricItem(
+                id = id,
+                questionTitle = obj.optString("questionTitle", obj.optString("title", "Câu 1")),
+                maxScore = obj.optDouble("maxScore", obj.optDouble("max_score", 1.0)),
+                expectedAnswer = obj.optString("expectedAnswer", ""),
+                gradingGuide = obj.optString("gradingGuide", ""),
+                toleranceNotes = obj.optString("toleranceNotes", ""),
+                atomicCriteria = criteriaList
+            )
+        }
     }
 }
 
 /**
- * Đáp án đã phân tích và cố định
+ * Đáp án đã phân tích và cố định (Pha 1: Nén đáp án 1 lần thành Atomic Rubric JSON)
  */
 data class AnswerKeyAnalysis(
     val sourceFileName: String,
@@ -76,8 +157,28 @@ data class AnswerKeyAnalysis(
     val courseName: String,
     val totalScore: Double,
     val generalInstructions: String,
-    val items: List<RubricItem>
+    val items: List<RubricItem>,
+    val gradingStep: Double = 0.25,
+    val inputTokens: Int = 0,
+    val outputTokens: Int = 0,
+    val cachedInputTokens: Int = 0
 ) {
+    val totalTokens: Int
+        get() = inputTokens + outputTokens
+
+    val totalAtomicCriteriaCount: Int
+        get() = items.sumOf { it.atomicCriteria.size.coerceAtLeast(1) }
+
+    fun toCompactAtomicRubricDocumentJson(): JSONObject = JSONObject().apply {
+        put("course", courseName)
+        put("total_score", totalScore)
+        put("grading_step", gradingStep)
+        put("general_rules", generalInstructions.take(360))
+        val qArr = JSONArray()
+        items.forEach { qArr.put(it.toCompactAtomicRubricJson()) }
+        put("questions", qArr)
+    }
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("sourceFileName", sourceFileName)
         put("sourceFormat", sourceFormat)
@@ -86,6 +187,10 @@ data class AnswerKeyAnalysis(
         put("courseName", courseName)
         put("totalScore", totalScore)
         put("generalInstructions", generalInstructions)
+        put("gradingStep", gradingStep)
+        put("inputTokens", inputTokens)
+        put("outputTokens", outputTokens)
+        put("cachedInputTokens", cachedInputTokens)
         val arr = JSONArray()
         items.forEach { arr.put(it.toJson()) }
         put("items", arr)
@@ -106,18 +211,24 @@ data class AnswerKeyAnalysis(
                 courseName = obj.optString("courseName", "Cơ sở dữ liệu phân tán"),
                 totalScore = obj.optDouble("totalScore", 10.0),
                 generalInstructions = obj.optString("generalInstructions", ""),
-                items = list
+                items = list,
+                gradingStep = obj.optDouble("gradingStep", 0.25).coerceAtLeast(0.05),
+                inputTokens = obj.optInt("inputTokens", 0).coerceAtLeast(0),
+                outputTokens = obj.optInt("outputTokens", 0).coerceAtLeast(0),
+                cachedInputTokens = obj.optInt("cachedInputTokens", 0).coerceAtLeast(0)
             )
         }
     }
 }
 
 /**
- * Kết quả chấm của từng Mục chấm trên bài thi của 1 Sinh viên
+ * Kết quả chấm của từng Mục chấm trên bài thi của 1 Sinh viên.
+ * Tuân thủ cơ chế "Bằng chứng trước - Điểm sau" (studentEvidence -> deductionReason -> comment -> earnedScore).
  */
 data class ItemEvaluation(
     val itemId: String,
     val questionTitle: String,
+    val studentEvidence: String = "", // Bằng chứng trích dẫn nguyên văn từ bài làm của sinh viên
     val earnedScore: Double,
     val maxScore: Double,
     val comment: String,        // Nhận xét ngắn gọn, không quá 75 chữ
@@ -139,6 +250,7 @@ data class ItemEvaluation(
     fun toJson(): JSONObject = JSONObject().apply {
         put("itemId", itemId)
         put("questionTitle", questionTitle)
+        put("studentEvidence", studentEvidence)
         put("earnedScore", earnedScore)
         put("maxScore", maxScore)
         put("comment", comment)
@@ -154,6 +266,7 @@ data class ItemEvaluation(
         fun fromJson(obj: JSONObject): ItemEvaluation = ItemEvaluation(
             itemId = obj.optString("itemId", "C1"),
             questionTitle = obj.optString("questionTitle", "Câu 1"),
+            studentEvidence = obj.optString("studentEvidence", ""),
             earnedScore = obj.optDouble("earnedScore", 0.0),
             maxScore = obj.optDouble("maxScore", 1.0),
             comment = obj.optString("comment", ""),
@@ -178,8 +291,15 @@ data class ExamGradingResult(
     val modelUsed: String,
     val gradedAtTimestamp: Long,
     val itemEvaluations: List<ItemEvaluation>,
-    val technicalLog: String // Nhật ký chấm thi đầy đủ thông tin, quá trình xử lý, chi tiết kỹ thuật
+    val technicalLog: String, // Nhật ký chấm thi đầy đủ thông tin, quá trình xử lý, chi tiết kỹ thuật
+    val inputTokens: Int = 0,
+    val outputTokens: Int = 0,
+    val cachedInputTokens: Int = 0,
+    val extractedOcrTranscript: String = "" // Lưu bản nhận diện chữ viết tay để có thể tái sử dụng khi cần
 ) {
+    val totalTokens: Int
+        get() = inputTokens + outputTokens
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("mssv", mssv)
         put("fullName", fullName)
@@ -188,6 +308,10 @@ data class ExamGradingResult(
         put("modelUsed", modelUsed)
         put("gradedAtTimestamp", gradedAtTimestamp)
         put("technicalLog", technicalLog)
+        put("inputTokens", inputTokens)
+        put("outputTokens", outputTokens)
+        put("cachedInputTokens", cachedInputTokens)
+        put("extractedOcrTranscript", extractedOcrTranscript)
         val arr = JSONArray()
         itemEvaluations.forEach { arr.put(it.toJson()) }
         put("itemEvaluations", arr)
@@ -208,7 +332,11 @@ data class ExamGradingResult(
                 modelUsed = obj.optString("modelUsed", ""),
                 gradedAtTimestamp = obj.optLong("gradedAtTimestamp", System.currentTimeMillis()),
                 itemEvaluations = list,
-                technicalLog = obj.optString("technicalLog", "")
+                technicalLog = obj.optString("technicalLog", ""),
+                inputTokens = obj.optInt("inputTokens", 0).coerceAtLeast(0),
+                outputTokens = obj.optInt("outputTokens", 0).coerceAtLeast(0),
+                cachedInputTokens = obj.optInt("cachedInputTokens", 0).coerceAtLeast(0),
+                extractedOcrTranscript = obj.optString("extractedOcrTranscript", "")
             )
         }
     }
@@ -223,7 +351,8 @@ data class StudentRecord(
     val className: String = "",
     val originalImagePaths: List<String> = emptyList(),
     val gradedImagePaths: List<String> = emptyList(),
-    val gradingResult: ExamGradingResult? = null
+    val gradingResult: ExamGradingResult? = null,
+    val cachedOcrTranscript: String = "" // Lưu lại văn bản OCR bài làm đã nhận diện từ lần chấm trước
 ) {
     val isGraded: Boolean
         get() = gradingResult != null
@@ -235,6 +364,7 @@ data class StudentRecord(
         put("mssv", mssv)
         put("fullName", fullName)
         put("className", className)
+        put("cachedOcrTranscript", cachedOcrTranscript)
         gradingResult?.let { put("gradingResult", it.toJson()) }
     }
 
@@ -245,13 +375,17 @@ data class StudentRecord(
             gradedPaths: List<String>
         ): StudentRecord {
             val resObj = obj.optJSONObject("gradingResult")
+            val parsedRes = resObj?.let { ExamGradingResult.fromJson(it) }
+            val savedTranscript = obj.optString("cachedOcrTranscript", "")
+                .ifBlank { parsedRes?.extractedOcrTranscript.orEmpty() }
             return StudentRecord(
                 mssv = obj.optString("mssv", ""),
                 fullName = obj.optString("fullName", ""),
                 className = obj.optString("className", ""),
                 originalImagePaths = originalPaths,
                 gradedImagePaths = gradedPaths,
-                gradingResult = resObj?.let { ExamGradingResult.fromJson(it) }
+                gradingResult = parsedRes,
+                cachedOcrTranscript = savedTranscript
             )
         }
     }

@@ -39,6 +39,7 @@ data class DdbUiState(
     val availableModels: List<String> = listOf(
         "gemini-2.5-flash",
         "gemini-2.5-pro",
+        "gemini-2.5-flash-lite",
         "gemini-2.0-flash",
         "gemini-1.5-pro",
         "gemini-1.5-flash"
@@ -78,8 +79,16 @@ data class DdbUiState(
     // Nhật ký hoạt động & Điều hướng
     val activityLogs: List<ActivityLogEntry> = emptyList(),
     val currentNavTab: MainNavTab = MainNavTab.WORKSPACE,
-    val workspaceRootPath: String = ""
-)
+    val workspaceRootPath: String = "",
+
+    // Thống kê Token toàn bộ quá trình thi (Phân tích đáp án + Chấm tất cả bài thi)
+    val totalProcessInputTokens: Long = 0L,
+    val totalProcessOutputTokens: Long = 0L,
+    val totalProcessCachedInputTokens: Long = 0L
+) {
+    val totalProcessTokens: Long
+        get() = totalProcessInputTokens + totalProcessOutputTokens
+}
 
 class DdbGradingViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -116,6 +125,13 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
             // Bước 2: Chỉ tải lại danh sách sinh viên nếu người dùng đã từng nhập CSV trước đó
             val studentsList = storageManager.loadStudents()
 
+            val minProcessInputTokens = studentsList.sumOf { it.gradingResult?.inputTokens?.toLong() ?: 0L } +
+                (answerKey?.inputTokens?.toLong() ?: 0L)
+            val minProcessOutputTokens = studentsList.sumOf { it.gradingResult?.outputTokens?.toLong() ?: 0L } +
+                (answerKey?.outputTokens?.toLong() ?: 0L)
+            val minProcessCachedTokens = studentsList.sumOf { it.gradingResult?.cachedInputTokens?.toLong() ?: 0L } +
+                (answerKey?.cachedInputTokens?.toLong() ?: 0L)
+
             _uiState.update { state ->
                 state.copy(
                     themeMode = savedConfig.themeMode,
@@ -127,7 +143,10 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                     answerKeyAnalysis = answerKey,
                     students = studentsList,
                     activityLogs = savedLogs,
-                    workspaceRootPath = storageManager.rootWorkspaceDir.absolutePath
+                    workspaceRootPath = storageManager.rootWorkspaceDir.absolutePath,
+                    totalProcessInputTokens = maxOf(savedConfig.totalProcessInputTokens, minProcessInputTokens),
+                    totalProcessOutputTokens = maxOf(savedConfig.totalProcessOutputTokens, minProcessOutputTokens),
+                    totalProcessCachedInputTokens = maxOf(savedConfig.totalProcessCachedInputTokens, minProcessCachedTokens)
                 )
             }
 
@@ -168,7 +187,10 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                 availableModels = s.availableModels,
                 userGradingNotes = s.userGradingNotes,
                 themeMode = s.themeMode,
-                isSettingsVisible = s.isSettingsVisible
+                isSettingsVisible = s.isSettingsVisible,
+                totalProcessInputTokens = s.totalProcessInputTokens,
+                totalProcessOutputTokens = s.totalProcessOutputTokens,
+                totalProcessCachedInputTokens = s.totalProcessCachedInputTokens
             )
         )
     }
@@ -297,13 +319,20 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                     _uiState.update {
                         it.copy(
                             answerKeyAnalysis = analysis,
-                            isAnalyzingAnswerKey = false
+                            isAnalyzingAnswerKey = false,
+                            totalProcessInputTokens = it.totalProcessInputTokens + analysis.inputTokens,
+                            totalProcessOutputTokens = it.totalProcessOutputTokens + analysis.outputTokens,
+                            totalProcessCachedInputTokens = it.totalProcessCachedInputTokens + analysis.cachedInputTokens
                         )
                     }
+                    persistConfig()
                     val qSummary = analysis.items.joinToString(", ") { "${it.id}: ${it.maxScore}đ" }
+                    val tokenSuffix = if (analysis.totalTokens > 0) {
+                        " [Token: In ${analysis.inputTokens} | Out ${analysis.outputTokens} | Tổng ${analysis.totalTokens}]"
+                    } else ""
                     appendLog(
                         LogCategory.SUCCESS,
-                        "Đã nhận diện Đáp án (${analysis.items.size} câu/ý, tổng ${analysis.totalScore}đ): $qSummary"
+                        "Đã nén Đáp án thành Atomic Rubric (${analysis.items.size} câu/ý, ${analysis.totalAtomicCriteriaCount} tiêu chí nguyên tử, bước ${analysis.gradingStep}đ, tổng ${analysis.totalScore}đ): $qSummary$tokenSuffix"
                     )
                 }.onFailure { e ->
                     val localAnalysis = withContext(Dispatchers.IO) {
@@ -396,13 +425,20 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                 _uiState.update {
                     it.copy(
                         answerKeyAnalysis = newAnalysis,
-                        isAnalyzingAnswerKey = false
+                        isAnalyzingAnswerKey = false,
+                        totalProcessInputTokens = it.totalProcessInputTokens + newAnalysis.inputTokens,
+                        totalProcessOutputTokens = it.totalProcessOutputTokens + newAnalysis.outputTokens,
+                        totalProcessCachedInputTokens = it.totalProcessCachedInputTokens + newAnalysis.cachedInputTokens
                     )
                 }
+                persistConfig()
                 val qSummary = newAnalysis.items.joinToString(", ") { "${it.id}: ${it.maxScore}đ" }
+                val tokenSuffix = if (newAnalysis.totalTokens > 0) {
+                    " [Token: In ${newAnalysis.inputTokens} | Out ${newAnalysis.outputTokens} | Tổng ${newAnalysis.totalTokens}]"
+                } else ""
                 appendLog(
                     LogCategory.SUCCESS,
-                    "Đã phân tích lại đáp án thành công ($qSummary, tổng ${newAnalysis.totalScore}đ)."
+                    "Đã phân tích & nén lại Atomic Rubric thành công ($qSummary, ${newAnalysis.totalAtomicCriteriaCount} tiêu chí nguyên tử, tổng ${newAnalysis.totalScore}đ)$tokenSuffix."
                 )
             }.onFailure { err ->
                 val fallback = withContext(Dispatchers.IO) {
@@ -556,7 +592,8 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                     st.copy(
                         originalImagePaths = origPaths,
                         gradedImagePaths = gradedPaths,
-                        gradingResult = if (resetGradingResult) null else st.gradingResult
+                        gradingResult = if (resetGradingResult) null else st.gradingResult,
+                        cachedOcrTranscript = if (resetGradingResult) "" else st.cachedOcrTranscript
                     )
                 } else st
             }
@@ -659,19 +696,30 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                             if (st.mssv == student.mssv) {
                                 st.copy(
                                     gradedImagePaths = gradedPaths,
-                                    gradingResult = examResult
+                                    gradingResult = examResult,
+                                    cachedOcrTranscript = examResult.extractedOcrTranscript.ifBlank { st.cachedOcrTranscript }
                                 )
                             } else st
                         }
                         storageManager.saveStudents(updatedStudents)
-                        state.copy(students = updatedStudents)
+                        state.copy(
+                            students = updatedStudents,
+                            totalProcessInputTokens = state.totalProcessInputTokens + examResult.inputTokens,
+                            totalProcessOutputTokens = state.totalProcessOutputTokens + examResult.outputTokens,
+                            totalProcessCachedInputTokens = state.totalProcessCachedInputTokens + examResult.cachedInputTokens
+                        )
                     }
+                    persistConfig()
 
                     val verifyItems = examResult.itemEvaluations.count { it.needsVerification }
                     val verifyNote = if (verifyItems > 0) " (Có $verifyItems mục màu cam cần xác minh)" else ""
+                    val cacheNote = if (examResult.cachedInputTokens > 0) " (Cache: ${examResult.cachedInputTokens})" else ""
+                    val tokenNote = if (examResult.totalTokens > 0) {
+                        " | Token: In ${examResult.inputTokens}$cacheNote, Out ${examResult.outputTokens}, Tổng ${examResult.totalTokens}"
+                    } else ""
                     appendLog(
                         LogCategory.SUCCESS,
-                        "Đã chấm xong SV ${student.fullName} (${student.mssv}): ${examResult.totalEarnedScore}/${examResult.totalMaxScore}đ$verifyNote.",
+                        "Đã chấm xong SV ${student.fullName} (${student.mssv}): ${examResult.totalEarnedScore}/${examResult.totalMaxScore}đ$verifyNote$tokenNote.",
                         technicalDetail = examResult.technicalLog
                     )
                 }.onFailure { err ->
@@ -740,12 +788,20 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
             storageManager.clearStudentGradedImagesOnly(mssv)
             _uiState.update { state ->
                 val updated = state.students.map { st ->
-                    if (st.mssv == mssv) st.copy(gradedImagePaths = emptyList(), gradingResult = null) else st
+                    if (st.mssv == mssv) {
+                        val savedOcr = st.gradingResult?.extractedOcrTranscript?.ifBlank { st.cachedOcrTranscript }
+                            ?: st.cachedOcrTranscript
+                        st.copy(
+                            gradedImagePaths = emptyList(),
+                            gradingResult = null,
+                            cachedOcrTranscript = savedOcr
+                        )
+                    } else st
                 }
                 storageManager.saveStudents(updated)
                 state.copy(students = updated)
             }
-            appendLog(LogCategory.INFO, "Đã đặt lại trạng thái 'Chưa chấm' cho SV $mssv.")
+            appendLog(LogCategory.INFO, "Đã đặt lại trạng thái 'Chưa chấm' cho SV $mssv (giữ lại bản trích xuất OCR bài làm để đối chiếu nhanh khi chấm lại).")
         }
     }
 
@@ -782,7 +838,9 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                     ExportReportGenerator.exportCsvAndPdf(
                         students = state.students,
                         answerKey = answerKey,
-                        storageManager = storageManager
+                        storageManager = storageManager,
+                        totalProcessInputTokens = state.totalProcessInputTokens,
+                        totalProcessOutputTokens = state.totalProcessOutputTokens
                     )
                 }
                 _uiState.update {

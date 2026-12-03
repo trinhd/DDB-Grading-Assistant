@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Image
@@ -218,6 +219,105 @@ fun GradedPaperInspectorDialog(
                     }
                 }
 
+                // Thống kê Token Input / Output / Tổng của riêng bài thi này
+                if (result != null) {
+                    item {
+                        val modelVisual = remember(result.modelUsed) { describeAiModel(result.modelUsed) }
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surface
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(
+                                    width = 1.dp,
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                .testTag("inspector_exam_tokens_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Default.DataUsage,
+                                            contentDescription = "Token bài thi",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Token Bài Thi Này",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = modelVisual.icon,
+                                            contentDescription = result.modelUsed,
+                                            tint = modelVisual.tint,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = result.modelUsed,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = modelVisual.tint
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    InspectorTokenPill(
+                                        modifier = Modifier.weight(1f),
+                                        label = "Token Input",
+                                        value = formatTokenCount(result.inputTokens),
+                                        accent = MaterialTheme.colorScheme.primary
+                                    )
+                                    InspectorTokenPill(
+                                        modifier = Modifier.weight(1f),
+                                        label = "Token Output",
+                                        value = formatTokenCount(result.outputTokens),
+                                        accent = MaterialTheme.colorScheme.secondary
+                                    )
+                                    InspectorTokenPill(
+                                        modifier = Modifier.weight(1f),
+                                        label = "Tổng (In+Out)",
+                                        value = formatTokenCount(result.totalTokens),
+                                        accent = GradeGreenCorrect
+                                    )
+                                }
+                                if (result.cachedInputTokens > 0) {
+                                    Text(
+                                        text = "⚡ Trúng Context Cache (Prefix Stability): ${formatTokenCount(result.cachedInputTokens)} token đầu vào được giảm chi phí • Chấm ở temperature = 0.0",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = GradeGreenCorrect,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                } else {
+                                    Text(
+                                        text = "🔒 Chấm phi trạng thái (Stateless) • temperature = 0.0 • Bằng chứng trước - Điểm sau",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Chọn trang ảnh bài thi nếu có nhiều trang
                 if (imagePaths.size > 1) {
                     item {
@@ -398,6 +498,39 @@ fun GradedPaperInspectorDialog(
 }
 
 @Composable
+private fun InspectorTokenPill(
+    modifier: Modifier = Modifier,
+    label: String,
+    value: String,
+    accent: Color
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(8.dp),
+        color = accent.copy(alpha = 0.1f)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = accent,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
 private fun LegendBadge(color: Color, text: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
@@ -476,15 +609,24 @@ private fun EvaluationDetailCard(eval: ItemEvaluation) {
             }
 
             Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "• Nhận xét: ${eval.comment}",
-                style = MaterialTheme.typography.bodyMedium
-            )
-            Spacer(modifier = Modifier.height(4.dp))
+            if (eval.studentEvidence.isNotBlank()) {
+                Text(
+                    text = "• Bằng chứng bài làm: \"${eval.studentEvidence}\"",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+            }
             Text(
                 text = "• Trừ điểm: ${eval.deductionReason}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (eval.earnedScore < eval.maxScore) borderColor else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "• Nhận xét: ${eval.comment}",
+                style = MaterialTheme.typography.bodyMedium
             )
 
             if (eval.needsVerification && eval.verificationNote.isNotBlank()) {
