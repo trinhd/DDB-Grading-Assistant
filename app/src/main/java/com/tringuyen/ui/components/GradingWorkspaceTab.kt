@@ -78,6 +78,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -491,11 +493,21 @@ private fun SettingsAndImportSection(
                     .testTag("input_gemini_api_key")
             )
 
-            // Nút Quét MH + Combobox chọn mô hình AI với icon chính xác và từ khóa mô tả ngắn gọn
+            // Nút Quét MH + Combobox chọn mô hình AI rộng toàn khung với danh sách bung ra rộng rãi, rõ tên mô hình
             val activeModelInfo = remember(uiState.selectedModel) {
                 describeAiModel(uiState.selectedModel)
             }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            var comboboxRowWidthPx by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+            val density = LocalDensity.current
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onSizeChanged { sz ->
+                        comboboxRowWidthPx = sz.width
+                    }
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -528,25 +540,33 @@ private fun SettingsAndImportSection(
                                 .testTag("combobox_select_model")
                         )
 
+                        val popupWidthDp = remember(comboboxRowWidthPx, density) {
+                            if (comboboxRowWidthPx > 0) {
+                                with(density) { comboboxRowWidthPx.toDp() }
+                            } else {
+                                360.dp
+                            }
+                        }
+
                         ExposedDropdownMenu(
                             expanded = modelDropdownExpanded,
-                            onDismissRequest = { modelDropdownExpanded = false }
+                            onDismissRequest = { modelDropdownExpanded = false },
+                            modifier = Modifier.width(popupWidthDp)
                         ) {
                             uiState.availableModels.forEach { modelName ->
                                 val modelInfo = describeAiModel(modelName)
                                 val isSelected = modelName == uiState.selectedModel
                                 DropdownMenuItem(
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                     text = {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 2.dp)
+                                            modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Surface(
                                                 shape = RoundedCornerShape(8.dp),
                                                 color = modelInfo.tint.copy(alpha = 0.14f),
-                                                modifier = Modifier.size(32.dp)
+                                                modifier = Modifier.size(34.dp)
                                             ) {
                                                 Box(contentAlignment = Alignment.Center) {
                                                     Icon(
@@ -558,19 +578,25 @@ private fun SettingsAndImportSection(
                                                 }
                                             }
                                             Spacer(modifier = Modifier.width(10.dp))
-                                            Column(modifier = Modifier.weight(1f)) {
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
                                                 Row(
+                                                    modifier = Modifier.fillMaxWidth(),
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    horizontalArrangement = Arrangement.SpaceBetween
                                                 ) {
                                                     Text(
                                                         text = modelName,
                                                         style = MaterialTheme.typography.bodyMedium,
                                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
                                                         color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                                        maxLines = 1,
+                                                        maxLines = 2,
                                                         overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.weight(1f, fill = false)
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .padding(end = 8.dp)
                                                     )
                                                     Surface(
                                                         shape = RoundedCornerShape(6.dp),
@@ -589,7 +615,7 @@ private fun SettingsAndImportSection(
                                                     text = modelInfo.shortKeywords,
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
+                                                    maxLines = 2,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             }

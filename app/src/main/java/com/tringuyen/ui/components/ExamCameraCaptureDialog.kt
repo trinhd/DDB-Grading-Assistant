@@ -5,11 +5,15 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.view.OrientationEventListener
+import android.view.Surface
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.AspectRatio
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
@@ -18,8 +22,12 @@ import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,28 +48,35 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.CropLandscape
+import androidx.compose.material.icons.filled.CropPortrait
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -73,12 +88,16 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import com.tringuyen.model.StudentRecord
+import kotlinx.coroutines.delay
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 /**
  * Bước 3: Khung chụp ảnh bài thi theo đúng tỷ lệ 4:3 của camera chính điện thoại.
- * - Cho phép người dùng chụp từng trang bài thi (chụp dọc hoặc chụp ngang đều được).
- * - Có nút xác nhận hoàn thành việc chụp.
+ * - Tự động nhận diện chiều cầm máy (Dọc hay Ngang) thông qua cảm biến định hướng (OrientationEventListener)
+ *   và hiển thị trong khung thông tin nhỏ (loại bỏ nút bấm xoay thủ công).
+ * - Cho phép người dùng chạm trực tiếp vào màn hình khung ngắm để lấy nét & đo sáng (Tap-to-Focus AF/AE)
+ *   vào vùng chữ viết tay cần chụp rõ.
  * - Các trang bài thi gốc được lưu trực tiếp vào ./files/AnhGocBaiLam/{MSSV}.
  */
 @Composable
@@ -111,9 +130,10 @@ fun ExamCameraCaptureDialog(
         }
     }
 
-    var isLandscapeMode by remember { mutableStateOf(false) }
-    var isCapturing by remember { mutableStateOf(false) }
-    var cameraErrorText by remember { mutableStateOf<String?>(null) }
+    // Tự động nhận diện chiều Dọc / Ngang từ cảm biến gia tốc / định hướng thiết bị
+    var isSensorLandscape by remember { mutableStateOf(false) }
+    var sensorSurfaceRotation by remember { mutableIntStateOf(Surface.ROTATION_0) }
+
     val resolutionSelector4x3 = remember {
         ResolutionSelector.Builder()
             .setAspectRatioStrategy(
@@ -131,6 +151,52 @@ fun ExamCameraCaptureDialog(
             .build()
     }
 
+    DisposableEffect(context) {
+        val orientationListener = object : OrientationEventListener(context) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (orientation == ORIENTATION_UNKNOWN) return
+                val newRotation = when (orientation) {
+                    in 45..134 -> Surface.ROTATION_270
+                    in 135..224 -> Surface.ROTATION_180
+                    in 225..314 -> Surface.ROTATION_90
+                    else -> Surface.ROTATION_0
+                }
+                val landscapeNow = (newRotation == Surface.ROTATION_90 || newRotation == Surface.ROTATION_270)
+                if (sensorSurfaceRotation != newRotation) {
+                    sensorSurfaceRotation = newRotation
+                    imageCapture.targetRotation = newRotation
+                }
+                if (isSensorLandscape != landscapeNow) {
+                    isSensorLandscape = landscapeNow
+                }
+            }
+        }
+        if (orientationListener.canDetectOrientation()) {
+            orientationListener.enable()
+        }
+        onDispose {
+            orientationListener.disable()
+        }
+    }
+
+    var isCapturing by remember { mutableStateOf(false) }
+    var cameraErrorText by remember { mutableStateOf<String?>(null) }
+
+    // Tham chiếu Camera và PreviewView để xử lý chạm lấy nét (Tap-to-Focus)
+    var activeCamera by remember { mutableStateOf<Camera?>(null) }
+    var activePreviewView by remember { mutableStateOf<PreviewView?>(null) }
+    var focusTapOffset by remember { mutableStateOf<Offset?>(null) }
+    var focusTriggerId by remember { mutableLongStateOf(0L) }
+    var isFocusLockedSuccess by remember { mutableStateOf(false) }
+
+    LaunchedEffect(focusTriggerId) {
+        if (focusTriggerId > 0L) {
+            delay(1350L)
+            focusTapOffset = null
+            isFocusLockedSuccess = false
+        }
+    }
+
     Surface(
         modifier = Modifier
             .fillMaxSize()
@@ -145,7 +211,7 @@ fun ExamCameraCaptureDialog(
                 .padding(14.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Thanh tiêu đề thông tin SV và thư mục lưu trữ
+            // Thanh tiêu đề thông tin SV + Khung nhỏ báo hiệu chiều chụp (Dọc / Ngang) theo cảm biến
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 shape = RoundedCornerShape(14.dp),
@@ -174,24 +240,54 @@ fun ExamCameraCaptureDialog(
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
-                        FilledTonalButton(
-                            onClick = { isLandscapeMode = !isLandscapeMode },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("btn_toggle_capture_orientation")
+
+                        // Khung nhỏ hiển thị thông tin chiều chụp Ngang hay Dọc theo cảm biến (không phải nút xoay)
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier
+                                .border(
+                                    width = 1.dp,
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .testTag("sensor_orientation_badge")
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.ScreenRotation,
-                                contentDescription = "Chế độ Dọc/Ngang",
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (isLandscapeMode) "Ngang 4:3" else "Dọc 3:4")
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (isSensorLandscape) {
+                                        Icons.Default.CropLandscape
+                                    } else {
+                                        Icons.Default.CropPortrait
+                                    },
+                                    contentDescription = "Cảm biến chiều chụp",
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Column {
+                                    Text(
+                                        text = if (isSensorLandscape) "Ngang (4:3)" else "Dọc (3:4)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                    Text(
+                                        text = "Theo cảm biến",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // Khung ngắm Camera chính theo đúng tỷ lệ cảm biến 3:4 (Dọc) hoặc 4:3 (Ngang)
+            // Khung ngắm Camera chính + Chạm màn hình để lấy nét vùng ảnh (Tap-to-Focus)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -199,14 +295,47 @@ fun ExamCameraCaptureDialog(
                     .padding(vertical = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
-                val targetRatio = if (isLandscapeMode) (4f / 3f) else (3f / 4f)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(targetRatio)
+                        .aspectRatio(3f / 4f)
                         .clip(RoundedCornerShape(18.dp))
                         .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(18.dp))
-                        .background(Color(0xFF050308)),
+                        .background(Color(0xFF050308))
+                        .pointerInput(hasCameraPermission, cameraErrorText) {
+                            if (!hasCameraPermission || cameraErrorText != null) return@pointerInput
+                            detectTapGestures { tapOffset ->
+                                focusTapOffset = tapOffset
+                                isFocusLockedSuccess = false
+                                focusTriggerId = System.currentTimeMillis()
+
+                                val previewView = activePreviewView
+                                val camera = activeCamera
+                                if (previewView != null && camera != null) {
+                                    runCatching {
+                                        val pointFactory = previewView.meteringPointFactory
+                                        val afPoint = pointFactory.createPoint(tapOffset.x, tapOffset.y)
+                                        val focusAction = FocusMeteringAction.Builder(
+                                            afPoint,
+                                            FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+                                        )
+                                            .setAutoCancelDuration(4, TimeUnit.SECONDS)
+                                            .build()
+                                        val future = camera.cameraControl.startFocusAndMetering(focusAction)
+                                        future.addListener(
+                                            {
+                                                runCatching {
+                                                    val res = future.get()
+                                                    isFocusLockedSuccess = res?.isFocusSuccessful == true
+                                                }
+                                            },
+                                            ContextCompat.getMainExecutor(context)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        .testTag("camera_preview_tap_focus_box"),
                     contentAlignment = Alignment.Center
                 ) {
                     if (hasCameraPermission && cameraErrorText == null) {
@@ -217,6 +346,7 @@ fun ExamCameraCaptureDialog(
                                     implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                                     scaleType = PreviewView.ScaleType.FIT_CENTER
                                 }
+                                activePreviewView = previewView
                                 val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                                 cameraProviderFuture.addListener({
                                     runCatching {
@@ -227,7 +357,7 @@ fun ExamCameraCaptureDialog(
                                             .also { it.setSurfaceProvider(previewView.surfaceProvider) }
 
                                         cameraProvider.unbindAll()
-                                        cameraProvider.bindToLifecycle(
+                                        activeCamera = cameraProvider.bindToLifecycle(
                                             lifecycleOwner,
                                             CameraSelector.DEFAULT_BACK_CAMERA,
                                             preview,
@@ -276,10 +406,77 @@ fun ExamCameraCaptureDialog(
                             .padding(18.dp)
                             .border(
                                 width = 1.dp,
-                                color = Color.White.copy(alpha = 0.45f),
+                                color = Color.White.copy(alpha = 0.42f),
                                 shape = RoundedCornerShape(8.dp)
                             )
                     )
+
+                    // Nhãn hướng dẫn nhỏ ở góc trên khung ngắm: Chạm để lấy nét & trạng thái cảm biến
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color.Black.copy(alpha = 0.62f),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CenterFocusStrong,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = if (focusTapOffset != null) {
+                                    if (isFocusLockedSuccess) "Đã khóa nét vùng chọn" else "Đang lấy nét vùng chọn..."
+                                } else {
+                                    "Chạm vào vùng bài viết để lấy nét • Đang chụp: ${if (isSensorLandscape) "Ngang" else "Dọc"}"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White
+                            )
+                        }
+                    }
+
+                    // Vòng tròn/khung ngắm phản hồi trực quan tại vị trí người dùng chạm lấy nét
+                    val currentTap = focusTapOffset
+                    val ringScale by animateFloatAsState(
+                        targetValue = if (currentTap != null) 1f else 1.35f,
+                        animationSpec = tween(durationMillis = 220),
+                        label = "focus_ring_scale"
+                    )
+                    if (currentTap != null) {
+                        val focusRingColor = if (isFocusLockedSuccess) {
+                            Color(0xFF10B981)
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        }
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val outerRadius = 34.dp.toPx() * ringScale
+                            val innerRadius = 8.dp.toPx()
+                            drawCircle(
+                                color = focusRingColor,
+                                radius = outerRadius,
+                                center = currentTap,
+                                style = Stroke(width = 2.5.dp.toPx())
+                            )
+                            drawCircle(
+                                color = focusRingColor.copy(alpha = 0.25f),
+                                radius = outerRadius * 0.65f,
+                                center = currentTap
+                            )
+                            drawCircle(
+                                color = Color.White,
+                                radius = innerRadius,
+                                center = currentTap,
+                                style = Stroke(width = 1.5.dp.toPx())
+                            )
+                        }
+                    }
                 }
             }
 
@@ -332,11 +529,12 @@ fun ExamCameraCaptureDialog(
                     onClick = {
                         if (hasCameraPermission && cameraErrorText == null && !isCapturing) {
                             isCapturing = true
+                            val capturedInLandscape = isSensorLandscape
                             imageCapture.takePicture(
                                 ContextCompat.getMainExecutor(context),
                                 object : ImageCapture.OnImageCapturedCallback() {
                                     override fun onCaptureSuccess(image: ImageProxy) {
-                                        val bmp = imageProxyToBitmap(image, isLandscapeMode)
+                                        val bmp = imageProxyToBitmap(image, capturedInLandscape)
                                         image.close()
                                         isCapturing = false
                                         if (bmp != null) {
@@ -361,7 +559,7 @@ fun ExamCameraCaptureDialog(
                     if (isCapturing) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onPrimary,
                             strokeWidth = 2.dp
                         )
                     } else {
@@ -369,7 +567,7 @@ fun ExamCameraCaptureDialog(
                     }
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "Chụp Tr.${student.originalImagePaths.size + 1}",
+                        text = "Chụp Tr.${student.originalImagePaths.size + 1} (${if (isSensorLandscape) "Ngang" else "Dọc"})",
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -394,7 +592,7 @@ fun ExamCameraCaptureDialog(
     }
 }
 
-private fun imageProxyToBitmap(image: ImageProxy, forceLandscape: Boolean): Bitmap? {
+private fun imageProxyToBitmap(image: ImageProxy, capturedInLandscape: Boolean): Bitmap? {
     return runCatching {
         val buffer = image.planes[0].buffer
         val bytes = ByteArray(buffer.remaining())
@@ -406,7 +604,10 @@ private fun imageProxyToBitmap(image: ImageProxy, forceLandscape: Boolean): Bitm
             matrix.postRotate(rotationDegrees.toFloat())
         }
         var rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
-        if (forceLandscape && rotated.height > rotated.width) {
+        if (capturedInLandscape && rotated.height > rotated.width) {
+            val m2 = Matrix().apply { postRotate(90f) }
+            rotated = Bitmap.createBitmap(rotated, 0, 0, rotated.width, rotated.height, m2, true)
+        } else if (!capturedInLandscape && rotated.width > rotated.height) {
             val m2 = Matrix().apply { postRotate(90f) }
             rotated = Bitmap.createBitmap(rotated, 0, 0, rotated.width, rotated.height, m2, true)
         }
