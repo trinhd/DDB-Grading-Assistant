@@ -9,8 +9,15 @@ import com.tringuyen.model.StudentRecord
 import com.tringuyen.model.ThemeMode
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 /**
  * Quản lý thư mục hoạt động trực tiếp trong ./files của phần mềm DDB Grading Assistant:
@@ -39,6 +46,9 @@ class WorkspaceStorageManager(private val context: Context) {
 
     val thongTinPhienLamViecDir: File
         get() = File(rootWorkspaceDir, "ThongTinPhienLamViec").apply { if (!exists()) mkdirs() }
+
+    val backupLopCuDir: File
+        get() = File(rootWorkspaceDir, "BackupLopCu").apply { if (!exists()) mkdirs() }
 
     // Tập tin lưu kết quả phân tích đáp án đặt trong thư mục chung ./files
     val answerKeyFile: File
@@ -70,6 +80,113 @@ class WorkspaceStorageManager(private val context: Context) {
         ketQuaChamThiDir.mkdirs()
         thongTinPhienLamViecDir.mkdirs()
         gradingLogsDir.mkdirs()
+        backupLopCuDir.mkdirs()
+    }
+
+    data class ClassBackupClearResult(
+        val backupZipFile: File,
+        val archivedEntryCount: Int,
+        val deletedFileCount: Int
+    )
+
+    /**
+     * Nén backup toàn bộ các thư mục / tập tin liên quan đến lớp cũ:
+     * - AnhGocBaiLam (toàn bộ ảnh chụp gốc của lớp cũ)
+     * - AnhBaiLamDaCham (toàn bộ ảnh bài làm đã chấm của lớp cũ)
+     * - KetQuaChamThi (các file CSV & PDF đã xuất của lớp cũ)
+     * - ThongTinPhienLamViec/students_session.json, activity_logs.json, NhatKyChamChiTiet/
+     * Sau khi nén thành công vào ./files/BackupLopCu/Backup_Lop_<timestamp>.zip,
+     * xóa toàn bộ các thư mục/tập tin liên quan đến lớp cũ này.
+     *
+     * LƯU Ý QUAN TRỌNG:
+     * - Giữ nguyên 100% Cấu hình AI & lưu ý chấm bài (session_config.json)
+     * - Giữ nguyên 100% Đáp án đã nhập và đã xử lý nén (analyzed_answer_key.json, analyzed_answer_key_backup.json, raw_answer_key_source.json)
+     */
+    fun backupAndClearCurrentClassData(classHint: String = ""): ClassBackupClearResult {
+        ensureDirectoriesExist()
+        val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+        val safeHint = classHint.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_").trim('_')
+        val zipName = if (safeHint.isNotBlank()) {
+            "Backup_Lop_${safeHint}_$ts.zip"
+        } else {
+            "Backup_Lop_$ts.zip"
+        }
+        val zipFile = File(backupLopCuDir, zipName)
+        var archivedCount = 0
+
+        ZipOutputStream(BufferedOutputStream(FileOutputStream(zipFile))).use { zos ->
+            fun zipFileOrDirectory(target: File, baseRelPath: String) {
+                if (!target.exists()) return
+                if (target.isDirectory) {
+                    val children = target.listFiles() ?: emptyArray()
+                    if (children.isEmpty()) {
+                        val dirEntry = ZipEntry("$baseRelPath/")
+                        zos.putNextEntry(dirEntry)
+                        zos.closeEntry()
+                    } else {
+                        children.forEach { child ->
+                            zipFileOrDirectory(child, "$baseRelPath/${child.name}")
+                        }
+                    }
+                } else if (target.isFile) {
+                    val entry = ZipEntry(baseRelPath)
+                    entry.time = target.lastModified()
+                    zos.putNextEntry(entry)
+                    FileInputStream(target).use { fis ->
+                        fis.copyTo(zos, bufferSize = 16 * 1024)
+                    }
+                    zos.closeEntry()
+                    archivedCount++
+                }
+            }
+
+            // 1. Nén các thư mục ảnh bài làm gốc, ảnh đã chấm và kết quả CSV/PDF của lớp cũ
+            zipFileOrDirectory(anhGocBaiLamDir, "AnhGocBaiLam")
+            zipFileOrDirectory(anhBaiLamDaChamDir, "AnhBaiLamDaCham")
+            zipFileOrDirectory(ketQuaChamThiDir, "KetQuaChamThi")
+
+            // 2. Nén dữ liệu phiên làm việc của lớp cũ trong ThongTinPhienLamViec
+            if (studentsFile.exists()) {
+                zipFileOrDirectory(studentsFile, "ThongTinPhienLamViec/${studentsFile.name}")
+            }
+            if (activityLogsFile.exists()) {
+                zipFileOrDirectory(activityLogsFile, "ThongTinPhienLamViec/${activityLogsFile.name}")
+            }
+            if (gradingLogsDir.exists()) {
+                zipFileOrDirectory(gradingLogsDir, "ThongTinPhienLamViec/NhatKyChamChiTiet")
+            }
+        }
+
+        // Sau khi nén backup xong, xóa toàn bộ các thư mục / tập tin liên quan đến lớp cũ
+        var deletedCount = 0
+        fun deleteRecursivelyCount(target: File) {
+            if (!target.exists()) return
+            if (target.isDirectory) {
+                target.listFiles()?.forEach { child ->
+                    deleteRecursivelyCount(child)
+                }
+            }
+            if (target.delete()) {
+                deletedCount++
+            }
+        }
+
+        deleteRecursivelyCount(anhGocBaiLamDir)
+        deleteRecursivelyCount(anhBaiLamDaChamDir)
+        deleteRecursivelyCount(ketQuaChamThiDir)
+        deleteRecursivelyCount(gradingLogsDir)
+        if (studentsFile.exists() && studentsFile.delete()) deletedCount++
+        if (activityLogsFile.exists() && activityLogsFile.delete()) deletedCount++
+
+        // Tạo lại các thư mục rỗng sẵn sàng cho lớp chấm tiếp theo
+        // (Tuyệt đối không đụng tới session_config.json và analyzed_answer_key.json)
+        ensureDirectoriesExist()
+
+        return ClassBackupClearResult(
+            backupZipFile = zipFile,
+            archivedEntryCount = archivedCount,
+            deletedFileCount = deletedCount
+        )
     }
 
     // ------------------- CẤU HÌNH PHIÊN LÀM VIỆC -------------------

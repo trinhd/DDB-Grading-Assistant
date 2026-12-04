@@ -7,7 +7,12 @@ import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.util.Xml
+import com.tringuyen.model.AnswerKeyAnalysis
+import com.tringuyen.model.AtomicCriterion
+import com.tringuyen.model.RubricItem
 import com.tringuyen.model.StudentRecord
+import org.json.JSONArray
+import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
@@ -15,10 +20,11 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.nio.charset.Charset
+import java.util.Locale
 import java.util.zip.ZipInputStream
 
 /**
- * Trích xuất nội dung từ tập tin Đáp án (DOC, DOCX, PDF, Markdown, TXT)
+ * Trích xuất nội dung từ tập tin Đáp án (JSON Atomic Rubric, DOC, DOCX, PDF, Markdown, TXT)
  * và phân tích tập tin Danh sách lớp (CSV có ít nhất 2 cột MSSV và Họ tên).
  */
 object DocumentImportParser {
@@ -57,6 +63,7 @@ object DocumentImportParser {
         val fileName = getFileName(context, uri)
         val lower = fileName.lowercase()
         val format = when {
+            lower.endsWith(".json") -> "JSON"
             lower.endsWith(".docx") -> "DOCX"
             lower.endsWith(".doc") -> "DOC"
             lower.endsWith(".pdf") -> "PDF"
@@ -97,9 +104,364 @@ object DocumentImportParser {
             }
             else -> {
                 val text = String(bytes, Charsets.UTF_8).removePrefix("\uFEFF")
-                ImportedDocument(fileName, format, text)
+                val detectedFormat = if (format != "JSON" && looksLikeAtomicRubricJson(text)) "JSON" else format
+                ImportedDocument(fileName, detectedFormat, text)
             }
         }
+    }
+
+    fun looksLikeAtomicRubricJson(rawText: String): Boolean {
+        val trimmed = rawText.trim()
+        if (!trimmed.startsWith("{")) return false
+        return runCatching {
+            val obj = JSONObject(trimmed)
+            obj.has("grading_items") || obj.has("questions") || obj.has("items") || obj.has("exam_meta")
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Phân tích trực tiếp tập tin Atomic Rubric JSON có sẵn (ví dụ CSDLPT_CK_25-26_HK2_DA_FULLFULL.json):
+     * - Hỗ trợ cấu trúc `exam_meta` + `context_compact` + `grading_items` (với `reference` & `rules`: `knockout_zero`, `unit_penalties`, `tiered_penalties`)
+     * - Hỗ trợ cấu trúc `exam_id` + `grading_step` + `questions` -> `criteria`
+     * - Hỗ trợ cấu trúc `AnswerKeyAnalysis` (`items` -> `atomicCriteria`)
+     * Không tiêu tốn Token AI (0 Input / 0 Output token) và giữ nguyên 100% độ chính xác của barem gốc.
+     */
+    fun tryParseAtomicRubricJson(
+        fileName: String,
+        rawText: String
+    ): AnswerKeyAnalysis? {
+        val cleaned = rawText.trim().removePrefix("\uFEFF")
+        if (!cleaned.startsWith("{")) return null
+
+        return runCatching {
+            val root = JSONObject(cleaned)
+
+            // 1. Đọc thông tin meta (exam_meta hoặc cấp root)
+            val metaObj = root.optJSONObject("exam_meta")
+            val examId = metaObj?.optString("id", "")
+                ?.ifBlank { root.optString("exam_id", "") }
+                .orEmpty()
+            val gradingStep = (metaObj?.optDouble("step", Double.NaN)
+                ?.takeIf { !it.isNaN() }
+                ?: root.optDouble("grading_step", root.optDouble("gradingStep", 0.25)))
+                .let { if (it in 0.05..2.0) it else 0.25 }
+            val scoringMode = metaObj?.optString("scoring_mode", "")
+                ?.ifBlank { root.optString("scoring_mode", "deductive_clamped_per_item") }
+                .orEmpty()
+
+            val courseName = root.optString("courseName", root.optString("course", ""))
+                .ifBlank {
+                    if (examId.isNotBlank()) "Cơ sở dữ liệu phân tán ($examId)" else "Cơ sở dữ liệu phân tán"
+                }
+
+            // 2. Đọc context_compact (lược đồ schema, phân mảnh fragments, định vị sites) nếu có
+            val contextObj = root.optJSONObject("context_compact")
+            val generalInstructions = buildString {
+                if (examId.isNotBlank()) {
+                    appendLine("Mã đề / Barem: $examId (Bước điểm: ${gradingStep}đ | Chế độ: $scoringMode)")
+                }
+                val explicitGeneral = root.optString("generalInstructions", root.optString("general_rules", "")).trim()
+                if (explicitGeneral.isNotBlank()) {
+                    appendLine(explicitGeneral)
+                }
+                if (contextObj != null) {
+                    contextObj.optJSONObject("schema")?.let { schemaObj ->
+                        val tables = mutableListOf<String>()
+                        val keys = schemaObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            val colsArr = schemaObj.optJSONArray(k)
+                            val cols = mutableListOf<String>()
+                            if (colsArr != null) {
+                                for (i in 0 until colsArr.length()) cols.add(colsArr.optString(i))
+                            }
+                            tables.add("$k(${cols.joinToString(", ")})")
+                        }
+                        if (tables.isNotEmpty()) {
+                            appendLine("• Lược đồ toàn cục: ${tables.joinToString("; ")}")
+                        }
+                    }
+                    contextObj.optJSONObject("fragments")?.let { fragObj ->
+                        val frags = mutableListOf<String>()
+                        val keys = fragObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            val v = fragObj.opt(k)
+                            frags.add("$k: $v")
+                        }
+                        if (frags.isNotEmpty()) {
+                            appendLine("• Phân mảnh: ${frags.joinToString(" | ")}")
+                        }
+                    }
+                    contextObj.optJSONObject("sites")?.let { sitesObj ->
+                        val sites = mutableListOf<String>()
+                        val keys = sitesObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            val v = sitesObj.optJSONArray(k)
+                            val list = mutableListOf<String>()
+                            if (v != null) {
+                                for (i in 0 until v.length()) list.add(v.optString(i))
+                            }
+                            sites.add("Site $k: [${list.joinToString(", ")}]")
+                        }
+                        if (sites.isNotEmpty()) {
+                            appendLine("• Định vị các mảnh: ${sites.joinToString(" ; ")}")
+                        }
+                    }
+                }
+            }.trim().ifBlank {
+                "Barem nguyên tử (Atomic Rubric JSON) đã nạp trực tiếp từ tập tin $fileName."
+            }
+
+            // 3. Đọc danh sách các mục chấm từ `grading_items`, `questions`, hoặc `items`
+            val itemsArray = root.optJSONArray("grading_items")
+                ?: root.optJSONArray("questions")
+                ?: root.optJSONArray("items")
+                ?: return@runCatching null
+
+            val rubricItems = mutableListOf<RubricItem>()
+
+            for (i in 0 until itemsArray.length()) {
+                val itemObj = itemsArray.optJSONObject(i) ?: continue
+                val rawId = itemObj.optString("id", itemObj.optString("q_id", "Câu ${i + 1}")).trim()
+                    .ifBlank { "Câu ${i + 1}" }
+                val rawTitle = itemObj.optString("title", itemObj.optString("questionTitle", rawId)).trim()
+                    .ifBlank { rawId }
+                val displayTitle = if (rawTitle.startsWith(rawId, ignoreCase = true)) {
+                    rawTitle
+                } else {
+                    "$rawId: $rawTitle"
+                }
+                val itemMaxScore = itemObj.optDouble("max_score", itemObj.optDouble("maxScore", 1.0))
+                    .coerceAtLeast(0.25)
+
+                // Trích xuất đáp án chuẩn (reference / expectedAnswer)
+                val referenceObj = itemObj.optJSONObject("reference")
+                val expectedAnswerStr = when {
+                    referenceObj != null -> formatReferenceObjectReadable(referenceObj)
+                    itemObj.has("expectedAnswer") -> itemObj.optString("expectedAnswer", "")
+                    else -> itemObj.toString()
+                }
+
+                // Trích xuất quy tắc chấm & trừ điểm (rules / criteria / atomicCriteria / gradingGuide)
+                val rulesObj = itemObj.optJSONObject("rules")
+                val criteriaArr = itemObj.optJSONArray("criteria") ?: itemObj.optJSONArray("atomicCriteria")
+
+                val atomicList = mutableListOf<AtomicCriterion>()
+                val guideLines = mutableListOf<String>()
+                val toleranceLines = mutableListOf<String>()
+
+                if (referenceObj != null) {
+                    referenceObj.optJSONArray("accepted_variants")?.let { arr ->
+                        for (vIdx in 0 until arr.length()) {
+                            val v = arr.optString(vIdx).trim()
+                            if (v.isNotBlank()) toleranceLines.add(v)
+                        }
+                    }
+                    referenceObj.optJSONArray("strict_notes")?.let { arr ->
+                        for (sIdx in 0 until arr.length()) {
+                            val s = arr.optString(sIdx).trim()
+                            if (s.isNotBlank()) guideLines.add("Lưu ý bắt buộc: $s")
+                        }
+                    }
+                    val keyInsight = referenceObj.optString("key_insight", "").trim()
+                    if (keyInsight.isNotBlank()) {
+                        toleranceLines.add(keyInsight)
+                    }
+                }
+
+                if (rulesObj != null) {
+                    // Knockout zero rules
+                    rulesObj.optJSONArray("knockout_zero")?.let { koArr ->
+                        val koList = mutableListOf<String>()
+                        for (kIdx in 0 until koArr.length()) {
+                            val ko = koArr.optString(kIdx).trim()
+                            if (ko.isNotBlank()) koList.add(ko)
+                        }
+                        if (koList.isNotEmpty()) {
+                            val koText = "Điểm 0 toàn mục nếu: ${koList.joinToString("; ")}"
+                            guideLines.add(koText)
+                            atomicList.add(
+                                AtomicCriterion(
+                                    cId = "${rawId}_KO",
+                                    points = itemMaxScore,
+                                    requirement = "Điều kiện tiên quyết (không vi phạm lỗi điểm liệt)",
+                                    acceptedVariants = toleranceLines.take(2),
+                                    deductionRule = koText
+                                )
+                            )
+                        }
+                    }
+
+                    // Unit penalties
+                    rulesObj.optJSONArray("unit_penalties")?.let { upArr ->
+                        for (uIdx in 0 until upArr.length()) {
+                            val uObj = upArr.optJSONObject(uIdx) ?: continue
+                            val code = uObj.optString("code", "${rawId}_U${uIdx + 1}")
+                            val desc = uObj.optString("desc", "")
+                            val deduct = when {
+                                uObj.has("deduct_per_err") -> uObj.optDouble("deduct_per_err", gradingStep)
+                                uObj.has("deduct") -> uObj.optDouble("deduct", gradingStep)
+                                else -> gradingStep
+                            }
+                            val perErrLabel = if (uObj.has("deduct_per_err")) {
+                                "-${formatScore(deduct)}đ/lỗi"
+                            } else {
+                                "-${formatScore(deduct)}đ"
+                            }
+                            val minErr = uObj.optInt("min_errors", 0)
+                            val minErrNote = if (minErr > 1) " (từ $minErr lỗi trở lên)" else ""
+                            val ruleDesc = "[$code] $desc$minErrNote: $perErrLabel"
+                            guideLines.add(ruleDesc)
+
+                            atomicList.add(
+                                AtomicCriterion(
+                                    cId = code,
+                                    points = deduct.coerceAtLeast(gradingStep),
+                                    requirement = desc,
+                                    acceptedVariants = toleranceLines.take(2),
+                                    deductionRule = "$desc$minErrNote -> Trừ $perErrLabel"
+                                )
+                            )
+                        }
+                    }
+
+                    // Tiered penalties
+                    rulesObj.optJSONArray("tiered_penalties")?.let { tpArr ->
+                        for (tIdx in 0 until tpArr.length()) {
+                            val tObj = tpArr.optJSONObject(tIdx) ?: continue
+                            val code = tObj.optString("code", "${rawId}_T${tIdx + 1}")
+                            val desc = tObj.optString("desc", "")
+                            val tiersArr = tObj.optJSONArray("tiers") ?: JSONArray()
+                            val tierSummaries = mutableListOf<String>()
+                            for (trIdx in 0 until tiersArr.length()) {
+                                val trObj = tiersArr.optJSONObject(trIdx) ?: continue
+                                val rangeArr = trObj.optJSONArray("range")
+                                val rMin = rangeArr?.optInt(0) ?: 1
+                                val rMax = rangeArr?.optInt(1) ?: rMin
+                                val rangeLabel = if (rMin == rMax) "$rMin lỗi" else "$rMin..$rMax lỗi"
+                                val penaltyLabel = if (trObj.optBoolean("set_item_zero", false)) {
+                                    "0đ toàn mục"
+                                } else {
+                                    "-${formatScore(trObj.optDouble("deduct", 0.0))}đ"
+                                }
+                                tierSummaries.add("$rangeLabel: $penaltyLabel")
+                            }
+                            val tierRuleStr = "[$code] $desc (${tierSummaries.joinToString(", ")})"
+                            guideLines.add(tierRuleStr)
+
+                            atomicList.add(
+                                AtomicCriterion(
+                                    cId = code,
+                                    points = itemMaxScore,
+                                    requirement = desc,
+                                    acceptedVariants = toleranceLines.take(2),
+                                    deductionRule = tierSummaries.joinToString("; ")
+                                )
+                            )
+                        }
+                    }
+                } else if (criteriaArr != null) {
+                    for (cIdx in 0 until criteriaArr.length()) {
+                        val cObj = criteriaArr.optJSONObject(cIdx) ?: continue
+                        val crit = AtomicCriterion.fromJson(cObj, "${rawId}_${cIdx + 1}")
+                        atomicList.add(crit)
+                        guideLines.add("[${crit.cId} - ${formatScore(crit.points)}đ] ${crit.requirement} (Trừ điểm: ${crit.deductionRule})")
+                        if (crit.acceptedVariants.isNotEmpty()) {
+                            toleranceLines.addAll(crit.acceptedVariants)
+                        }
+                    }
+                }
+
+                if (atomicList.isEmpty()) {
+                    atomicList.add(
+                        AtomicCriterion(
+                            cId = "${rawId}_1",
+                            points = itemMaxScore,
+                            requirement = rawTitle,
+                            acceptedVariants = toleranceLines,
+                            deductionRule = itemObj.optString("gradingGuide", "Trừ điểm theo bước ${gradingStep}đ")
+                        )
+                    )
+                }
+
+                val finalGuide = guideLines.joinToString("\n").ifBlank {
+                    itemObj.optString("gradingGuide", "Chấm theo quy tắc nguyên tử của mục $rawId.")
+                }
+                val finalTolerance = toleranceLines.distinct().joinToString("; ").ifBlank {
+                    itemObj.optString("toleranceNotes", "Chấp nhận các biến thể tương đương được liệt kê trong reference.")
+                }
+
+                rubricItems.add(
+                    RubricItem(
+                        id = rawId,
+                        questionTitle = displayTitle,
+                        maxScore = itemMaxScore,
+                        expectedAnswer = expectedAnswerStr,
+                        gradingGuide = finalGuide,
+                        toleranceNotes = finalTolerance,
+                        atomicCriteria = atomicList,
+                        rawAtomicJson = itemObj.toString()
+                    )
+                )
+            }
+
+            if (rubricItems.isEmpty()) return@runCatching null
+
+            val totalScore = rubricItems.sumOf { it.maxScore }.let { sum ->
+                if (sum > 0.0) sum else (metaObj?.optDouble("max_score", 10.0) ?: root.optDouble("totalScore", 10.0))
+            }
+
+            AnswerKeyAnalysis(
+                sourceFileName = fileName,
+                sourceFormat = "JSON",
+                analyzedAtTimestamp = System.currentTimeMillis(),
+                rawContent = cleaned,
+                courseName = courseName,
+                totalScore = totalScore,
+                generalInstructions = generalInstructions,
+                items = rubricItems,
+                gradingStep = gradingStep,
+                inputTokens = 0,
+                outputTokens = 0,
+                cachedInputTokens = 0,
+                directAtomicRubricJson = cleaned
+            )
+        }.getOrNull()
+    }
+
+    private fun formatReferenceObjectReadable(refObj: JSONObject): String {
+        val lines = mutableListOf<String>()
+        val keys = refObj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val value = refObj.opt(key) ?: continue
+            when (value) {
+                is JSONObject -> {
+                    val subPairs = mutableListOf<String>()
+                    val subKeys = value.keys()
+                    while (subKeys.hasNext()) {
+                        val sk = subKeys.next()
+                        subPairs.add("$sk: ${value.opt(sk)}")
+                    }
+                    lines.add("• $key: ${subPairs.joinToString(" | ")}")
+                }
+                is JSONArray -> {
+                    val items = mutableListOf<String>()
+                    for (i in 0 until value.length()) {
+                        items.add(value.opt(i).toString())
+                    }
+                    lines.add("• $key: ${items.joinToString("; ")}")
+                }
+                else -> lines.add("• $key: $value")
+            }
+        }
+        return lines.joinToString("\n")
+    }
+
+    private fun formatScore(v: Double): String {
+        return String.format(Locale.US, "%.2f", v).trimEnd('0').trimEnd('.')
     }
 
     /**

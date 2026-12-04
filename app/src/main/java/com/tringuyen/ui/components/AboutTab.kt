@@ -292,8 +292,8 @@ private fun AnimatedGifIllustration(
         AndroidView(
             modifier = modifier,
             factory = { ctx ->
+                @Suppress("DEPRECATION")
                 object : View(ctx) {
-                    @Suppress("DEPRECATION")
                     private val movie: Movie? = runCatching {
                         ctx.resources.openRawResource(rawResId).use { Movie.decodeStream(it) }
                     }.getOrNull()

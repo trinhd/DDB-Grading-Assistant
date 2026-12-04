@@ -14,6 +14,8 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
@@ -62,13 +64,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import com.tringuyen.model.StudentRecord
 import java.io.File
@@ -112,10 +114,20 @@ fun ExamCameraCaptureDialog(
     var isLandscapeMode by remember { mutableStateOf(false) }
     var isCapturing by remember { mutableStateOf(false) }
     var cameraErrorText by remember { mutableStateOf<String?>(null) }
+    val resolutionSelector4x3 = remember {
+        ResolutionSelector.Builder()
+            .setAspectRatioStrategy(
+                AspectRatioStrategy(
+                    AspectRatio.RATIO_4_3,
+                    AspectRatioStrategy.FALLBACK_RULE_AUTO
+                )
+            )
+            .build()
+    }
     val imageCapture = remember {
         ImageCapture.Builder()
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-            .setTargetAspectRatio(AspectRatio.RATIO_4_3)
+            .setResolutionSelector(resolutionSelector4x3)
             .build()
     }
 
@@ -210,7 +222,7 @@ fun ExamCameraCaptureDialog(
                                     runCatching {
                                         val cameraProvider = cameraProviderFuture.get()
                                         val preview = Preview.Builder()
-                                            .setTargetAspectRatio(AspectRatio.RATIO_4_3)
+                                            .setResolutionSelector(resolutionSelector4x3)
                                             .build()
                                             .also { it.setSurfaceProvider(previewView.surfaceProvider) }
 

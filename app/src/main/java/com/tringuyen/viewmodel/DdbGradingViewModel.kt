@@ -58,6 +58,9 @@ data class DdbUiState(
     val selectedStudentFilterTab: StudentFilterTab = StudentFilterTab.ALL,
     val activeCameraStudentMssv: String? = null,
     val showRetakeConfirmStudentMssv: String? = null,
+    val showClearClassConfirmDialog: Boolean = false,
+    val isClearingClass: Boolean = false,
+    val lastBackupZipPath: String? = null,
 
     // Bước 4: Tiến trình chấm bài
     val isGradingBatch: Boolean = false,
@@ -296,9 +299,31 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                 val imported = withContext(Dispatchers.IO) {
                     DocumentImportParser.importAnswerKeyDocument(context, uri)
                 }
+                val prebuiltJsonAnalysis = withContext(Dispatchers.IO) {
+                    DocumentImportParser.tryParseAtomicRubricJson(imported.fileName, imported.extractedText)
+                }
+                if (prebuiltJsonAnalysis != null) {
+                    withContext(Dispatchers.IO) {
+                        storageManager.deleteSavedAnswerKeyFile()
+                        storageManager.saveAnswerKey(prebuiltJsonAnalysis)
+                    }
+                    _uiState.update {
+                        it.copy(
+                            answerKeyAnalysis = prebuiltJsonAnalysis,
+                            isAnalyzingAnswerKey = false
+                        )
+                    }
+                    val qSummary = prebuiltJsonAnalysis.items.joinToString(", ") { "${it.id}: ${it.maxScore}đ" }
+                    appendLog(
+                        LogCategory.SUCCESS,
+                        "Đã xóa đáp án cũ và nạp trực tiếp Atomic Rubric JSON mới '${imported.fileName}' (${prebuiltJsonAnalysis.items.size} mục chấm, ${prebuiltJsonAnalysis.totalAtomicCriteriaCount} quy tắc/tiêu chí nguyên tử, bước ${prebuiltJsonAnalysis.gradingStep}đ, tổng ${prebuiltJsonAnalysis.totalScore}đ, tốn 0 token AI): $qSummary"
+                    )
+                    return@launch
+                }
+
                 appendLog(
                     LogCategory.INFO,
-                    "Đã đọc tập tin đáp án '${imported.fileName}' (${imported.format}). Đang phân tích các câu hỏi và số điểm..."
+                    "Đã đọc tập tin đáp án mới '${imported.fileName}' (${imported.format}). Đang phân tích các câu hỏi và số điểm..."
                 )
 
                 val analysisResult = geminiService.analyzeAnswerKeyWithAi(
@@ -314,6 +339,7 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
 
                 analysisResult.onSuccess { analysis ->
                     withContext(Dispatchers.IO) {
+                        storageManager.deleteSavedAnswerKeyFile()
                         storageManager.saveAnswerKey(analysis)
                     }
                     _uiState.update {
@@ -332,10 +358,11 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                     } else ""
                     appendLog(
                         LogCategory.SUCCESS,
-                        "Đã nén Đáp án thành Atomic Rubric (${analysis.items.size} câu/ý, ${analysis.totalAtomicCriteriaCount} tiêu chí nguyên tử, bước ${analysis.gradingStep}đ, tổng ${analysis.totalScore}đ): $qSummary$tokenSuffix"
+                        "Đã xóa đáp án cũ và nén Đáp án mới thành Atomic Rubric (${analysis.items.size} câu/ý, ${analysis.totalAtomicCriteriaCount} tiêu chí nguyên tử, bước ${analysis.gradingStep}đ, tổng ${analysis.totalScore}đ): $qSummary$tokenSuffix"
                     )
                 }.onFailure { e ->
                     val localAnalysis = withContext(Dispatchers.IO) {
+                        storageManager.deleteSavedAnswerKeyFile()
                         geminiService.parseAnswerKeyStructuredLocally(
                             fileName = imported.fileName,
                             format = imported.format,
@@ -351,7 +378,7 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                     val qSummary = localAnalysis.items.joinToString(", ") { "${it.id}: ${it.maxScore}đ" }
                     appendLog(
                         LogCategory.WARNING,
-                        "Đã phân tích cấu trúc đáp án ($qSummary). Lưu ý AI Cloud: ${e.localizedMessage}"
+                        "Đã thay thế đáp án cũ bằng cấu trúc đáp án mới ($qSummary). Lưu ý AI Cloud: ${e.localizedMessage}"
                     )
                 }
             } catch (e: CancellationException) {
@@ -460,7 +487,7 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    // ------------------- BƯỚC 2: NHẬP DANH SÁCH LỚP (CSV) -------------------
+    // ------------------- BƯỚC 2: NHẬP & XÓA DANH SÁCH LỚP (CSV) -------------------
 
     fun importStudentListCsvUri(context: Context, uri: Uri) {
         viewModelScope.launch {
@@ -502,6 +529,92 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                 )
             } catch (e: Exception) {
                 appendLog(LogCategory.ERROR, "Lỗi đọc tập tin CSV danh sách lớp: ${e.localizedMessage}")
+            }
+        }
+    }
+
+    fun requestClearClassList() {
+        val state = _uiState.value
+        if (state.isGradingBatch) {
+            appendLog(LogCategory.WARNING, "Đang trong quá trình chấm bài. Vui lòng bấm 'Dừng chấm' trước khi xóa danh sách lớp.")
+            return
+        }
+        val hasAnyDiskFiles = storageManager.studentsFile.exists() ||
+            (storageManager.anhGocBaiLamDir.listFiles()?.isNotEmpty() == true) ||
+            (storageManager.anhBaiLamDaChamDir.listFiles()?.isNotEmpty() == true) ||
+            (storageManager.ketQuaChamThiDir.listFiles()?.isNotEmpty() == true)
+        if (state.students.isEmpty() && !hasAnyDiskFiles) {
+            appendLog(LogCategory.INFO, "Danh sách lớp hiện đang trống, sẵn sàng để nhập lớp mới.")
+            return
+        }
+        _uiState.update { it.copy(showClearClassConfirmDialog = true) }
+    }
+
+    fun dismissClearClassConfirmDialog() {
+        _uiState.update { it.copy(showClearClassConfirmDialog = false) }
+    }
+
+    fun confirmBackupAndClearClassList() {
+        if (_uiState.value.isClearingClass) return
+        viewModelScope.launch {
+            val currentState = _uiState.value
+            val classHint = currentState.students
+                .firstOrNull { it.className.isNotBlank() }
+                ?.className
+                .orEmpty()
+            val oldStudentCount = currentState.students.size
+            val preservedAnswerKey = currentState.answerKeyAnalysis
+
+            _uiState.update {
+                it.copy(
+                    showClearClassConfirmDialog = false,
+                    isClearingClass = true
+                )
+            }
+
+            try {
+                val backupRes = withContext(Dispatchers.IO) {
+                    storageManager.backupAndClearCurrentClassData(classHint)
+                }
+
+                val answerKeyInTokens = preservedAnswerKey?.inputTokens?.toLong() ?: 0L
+                val answerKeyOutTokens = preservedAnswerKey?.outputTokens?.toLong() ?: 0L
+                val answerKeyCachedTokens = preservedAnswerKey?.cachedInputTokens?.toLong() ?: 0L
+
+                _uiState.update {
+                    it.copy(
+                        students = emptyList(),
+                        selectedStudentFilterTab = StudentFilterTab.ALL,
+                        activeCameraStudentMssv = null,
+                        showRetakeConfirmStudentMssv = null,
+                        inspectingStudentMssv = null,
+                        redrawSeedMap = emptyMap(),
+                        lastExportedCsvPath = null,
+                        lastExportedPdfPath = null,
+                        activityLogs = emptyList(),
+                        isClearingClass = false,
+                        lastBackupZipPath = backupRes.backupZipFile.absolutePath,
+                        totalProcessInputTokens = answerKeyInTokens,
+                        totalProcessOutputTokens = answerKeyOutTokens,
+                        totalProcessCachedInputTokens = answerKeyCachedTokens
+                    )
+                }
+                persistConfig()
+
+                val preservedKeySummary = preservedAnswerKey?.let {
+                    "Giữ nguyên Đáp án đã nén '${it.sourceFileName}' (${it.items.size} mục • ${it.totalScore}đ)"
+                } ?: "Giữ nguyên Cấu hình AI & Lưu ý chấm bài"
+
+                appendLog(
+                    LogCategory.STORAGE,
+                    "Đã nén backup lớp cũ ($oldStudentCount SV, ${backupRes.archivedEntryCount} file) vào ./files/BackupLopCu/${backupRes.backupZipFile.name} và xóa sạch dữ liệu lớp cũ. $preservedKeySummary để sẵn sàng chấm lớp mới!"
+                )
+            } catch (e: Exception) {
+                _uiState.update { it.copy(isClearingClass = false) }
+                appendLog(
+                    LogCategory.ERROR,
+                    "Lỗi khi nén backup & xóa danh sách lớp cũ: ${e.localizedMessage}"
+                )
             }
         }
     }

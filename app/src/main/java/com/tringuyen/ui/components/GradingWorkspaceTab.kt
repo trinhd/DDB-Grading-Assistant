@@ -112,6 +112,7 @@ fun GradingWorkspaceTab(
     onImportAnswerKey: () -> Unit,
     onReanalyzeAnswerKey: () -> Unit,
     onImportStudentCsv: () -> Unit,
+    onRequestClearClassList: () -> Unit,
     onStartOrStopGrading: () -> Unit,
     onExportResults: () -> Unit,
     onSelectFilterTab: (StudentFilterTab) -> Unit,
@@ -318,7 +319,8 @@ fun GradingWorkspaceTab(
                     onGradingNotesChange = onGradingNotesChange,
                     onImportAnswerKey = onImportAnswerKey,
                     onReanalyzeAnswerKey = onReanalyzeAnswerKey,
-                    onImportStudentCsv = onImportStudentCsv
+                    onImportStudentCsv = onImportStudentCsv,
+                    onRequestClearClassList = onRequestClearClassList
                 )
             }
         }
@@ -428,7 +430,8 @@ private fun SettingsAndImportSection(
     onGradingNotesChange: (String) -> Unit,
     onImportAnswerKey: () -> Unit,
     onReanalyzeAnswerKey: () -> Unit,
-    onImportStudentCsv: () -> Unit
+    onImportStudentCsv: () -> Unit,
+    onRequestClearClassList: () -> Unit
 ) {
     var showApiKeyPlain by remember { mutableStateOf(false) }
     var modelDropdownExpanded by remember { mutableStateOf(false) }
@@ -671,9 +674,9 @@ private fun SettingsAndImportSection(
                     .testTag("input_user_grading_notes")
             )
 
-            // Bước 1: Nhập Đáp án (DOC/DOCX/PDF/MD/TXT) & Nút Phân tích lại + Khung Text hiển thị Câu hỏi & Điểm
+            // Bước 1: Nhập Đáp án (Atomic Rubric .JSON / DOC / DOCX / PDF / MD / TXT) & Nút Phân tích lại + Khung Text hiển thị Câu hỏi & Điểm
             Text(
-                text = "📘 Bước 1: Đáp Án & Barem Chấm Điểm",
+                text = "📘 Bước 1: Đáp Án & Barem (.JSON / PDF / Word / MD / TXT)",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold
             )
@@ -727,26 +730,60 @@ private fun SettingsAndImportSection(
                 isAnalyzing = uiState.isAnalyzingAnswerKey
             )
 
-            // Bước 2: Nhập danh sách lớp (CSV)
+            // Bước 2: Nhập danh sách lớp (CSV) & Nút Xóa danh sách lớp cũ (Backup ZIP + Xóa sạch dữ liệu lớp cũ)
             Text(
                 text = "👥 Bước 2: Danh Sách Lớp (.CSV: MSSV; Họ Tên)",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold
             )
-            Button(
-                onClick = onImportStudentCsv,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("btn_import_students_csv")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    Icons.Default.GroupAdd,
-                    contentDescription = "Nhập CSV danh sách lớp",
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Nhập DS lớp (.CSV)", maxLines = 1)
+                Button(
+                    onClick = onImportStudentCsv,
+                    enabled = !uiState.isClearingClass && !uiState.isGradingBatch,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("btn_import_students_csv")
+                ) {
+                    Icon(
+                        Icons.Default.GroupAdd,
+                        contentDescription = "Nhập CSV danh sách lớp",
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Nhập DS lớp (.CSV)", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+
+                OutlinedButton(
+                    onClick = onRequestClearClassList,
+                    enabled = !uiState.isClearingClass && !uiState.isGradingBatch,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.testTag("btn_clear_class_list")
+                ) {
+                    if (uiState.isClearingClass) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = GradeRedWrong
+                        )
+                    } else {
+                        Icon(
+                            Icons.Default.DeleteSweep,
+                            contentDescription = "Sao lưu và xóa danh sách lớp cũ",
+                            tint = GradeRedWrong,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = "Xóa DS lớp",
+                        color = GradeRedWrong,
+                        maxLines = 1
+                    )
+                }
             }
         }
     }
@@ -794,9 +831,10 @@ private fun AnswerKeyQuestionsSummaryBox(
                             text = if (isAnalyzing) {
                                 "Đang nén Đáp án thành Atomic Rubric JSON (bước 0.25đ)..."
                             } else if (answerKey != null) {
-                                "Atomic Rubric: ${answerKey.items.size} câu/ý • ${answerKey.totalAtomicCriteriaCount} tiêu chí nguyên tử (Bước ${formatScoreShort(answerKey.gradingStep)}đ • Tổng ${formatScoreShort(answerKey.totalScore)}đ)"
+                                val srcBadge = if (answerKey.isPrebuiltAtomicJson) "JSON nạp sẵn • 0 token" else "AI phân tích"
+                                "Atomic Rubric ($srcBadge): ${answerKey.items.size} mục • ${answerKey.totalAtomicCriteriaCount} quy tắc (Bước ${formatScoreShort(answerKey.gradingStep)}đ • Tổng ${formatScoreShort(answerKey.totalScore)}đ)"
                             } else {
-                                "Chưa nhận diện câu hỏi (Hãy nhập file Đáp án)"
+                                "Chưa nhận diện câu hỏi (Hãy nhập file Đáp án .JSON/PDF/Word/TXT)"
                             },
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
@@ -853,12 +891,12 @@ private fun AnswerKeyQuestionsSummaryBox(
 
 private fun extractCompactQuestionLabel(id: String, title: String): String {
     val cleanId = id.trim()
-    if (cleanId.startsWith("Câu", ignoreCase = true)) {
+    if (cleanId.startsWith("Câu", ignoreCase = true) || cleanId.startsWith("Q", ignoreCase = true)) {
         return cleanId
     }
-    val regex = Regex("(Câu\\s*\\d+[a-zA-Z]?(?:[._-]\\d+)?)", RegexOption.IGNORE_CASE)
+    val regex = Regex("(Câu\\s*\\d+[a-zA-Z]?(?:[._-]\\w+)?)", RegexOption.IGNORE_CASE)
     regex.find(title)?.let { return it.groupValues[1].trim() }
-    val cCodeRegex = Regex("^C(\\d+)[_.]?([a-zA-Z0-9]*)$", RegexOption.IGNORE_CASE)
+    val cCodeRegex = Regex("^C(\\d+)[_.]?([a-zA-Z0-9_]*)$", RegexOption.IGNORE_CASE)
     cCodeRegex.find(cleanId)?.let { m ->
         val num = m.groupValues[1]
         val sub = m.groupValues[2]

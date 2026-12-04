@@ -22,12 +22,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Grading
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.Grading
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Refresh
@@ -235,7 +235,7 @@ fun DdbGradingAssistantApp(
             NavigationBar {
                 MainNavTab.entries.forEach { tab ->
                     val navIcon = when (tab) {
-                        MainNavTab.WORKSPACE -> Icons.Default.Grading
+                        MainNavTab.WORKSPACE -> Icons.AutoMirrored.Filled.Grading
                         MainNavTab.STATISTICS -> Icons.Default.Analytics
                         MainNavTab.ABOUT -> Icons.Default.Info
                     }
@@ -274,6 +274,7 @@ fun DdbGradingAssistantApp(
                         onImportAnswerKey = {
                             answerKeyPickerLauncher.launch(
                                 arrayOf(
+                                    "application/json",
                                     "application/pdf",
                                     "application/msword",
                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -289,6 +290,7 @@ fun DdbGradingAssistantApp(
                                 arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*")
                             )
                         },
+                        onRequestClearClassList = { viewModel.requestClearClassList() },
                         onStartOrStopGrading = { viewModel.startOrStopBatchGrading() },
                         onExportResults = { viewModel.exportAllResultsCsvAndPdf() },
                         onSelectFilterTab = { viewModel.selectStudentFilterTab(it) },
@@ -369,6 +371,48 @@ fun DdbGradingAssistantApp(
                 OutlinedButton(
                     onClick = { viewModel.dismissReanalyzeConfirmDialog() },
                     modifier = Modifier.testTag("btn_cancel_reanalyze_dialog")
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Hủy")
+                }
+            }
+        )
+    }
+
+    // Hộp thoại xác nhận Sao lưu ZIP & Xóa sạch dữ liệu lớp cũ để chuẩn bị nhập lớp mới (Bước 2)
+    if (uiState.showClearClassConfirmDialog) {
+        val currentClassCount = uiState.students.size
+        val currentGradedCount = uiState.students.count { it.isGraded }
+        val preservedKeyName = uiState.answerKeyAnalysis?.sourceFileName ?: "Đáp án hiện tại"
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissClearClassConfirmDialog() },
+            title = {
+                Text(
+                    text = "Sao lưu & Xóa danh sách lớp cũ",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Phần mềm sẽ nén backup toàn bộ thư mục và tập tin của lớp hiện tại ($currentClassCount SV, đã chấm $currentGradedCount SV: AnhGocBaiLam, AnhBaiLamDaCham, KetQuaChamThi, danh sách lớp & nhật ký chấm) thành file .ZIP lưu trong ./files/BackupLopCu, sau đó xóa sạch dữ liệu lớp cũ để chuẩn bị nhập lớp mới.\n\n• GIỮ NGUYÊN 100%: Cấu hình Gemini AI, Lưu ý chấm bài và Đáp án đã xử lý nén ($preservedKeyName) để chấm lớp tiếp theo."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.confirmBackupAndClearClassList() },
+                    colors = ButtonDefaults.buttonColors(containerColor = GradeRedWrong),
+                    modifier = Modifier.testTag("btn_confirm_clear_class_dialog")
+                ) {
+                    Icon(Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Backup & Xóa lớp")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { viewModel.dismissClearClassConfirmDialog() },
+                    modifier = Modifier.testTag("btn_cancel_clear_class_dialog")
                 ) {
                     Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))

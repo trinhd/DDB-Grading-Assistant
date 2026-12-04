@@ -146,6 +146,12 @@ class GeminiCloudService {
         renderedBitmaps: List<Bitmap> = emptyList(),
         userNotes: String = ""
     ): Result<AnswerKeyAnalysis> = withContext(Dispatchers.IO) {
+        // Nếu tập tin là Atomic Rubric JSON có sẵn (ví dụ CSDLPT_CK_25-26_HK2_DA_FULLFULL.json),
+        // nạp trực tiếp nguyên bản 100% mà không tốn Token gọi AI
+        DocumentImportParser.tryParseAtomicRubricJson(fileName, rawText)?.let { prebuiltAtomic ->
+            return@withContext Result.success(prebuiltAtomic)
+        }
+
         val effectiveKey = resolveEffectiveApiKey(apiKeyInput)
         if (effectiveKey.isBlank()) {
             return@withContext runCatching {
@@ -308,6 +314,9 @@ class GeminiCloudService {
         format: String,
         rawText: String
     ): AnswerKeyAnalysis {
+        DocumentImportParser.tryParseAtomicRubricJson(fileName, rawText)?.let { prebuiltAtomic ->
+            return prebuiltAtomic
+        }
         val normalized = rawText.replace("\r\n", "\n")
         val questionSplitRegex = Regex("(?=\\n\\s*(?:\\[?Câu|Câu hỏi|Bài|Question)\\s*\\d+)", RegexOption.IGNORE_CASE)
         val majorBlocks = normalized.split(questionSplitRegex)
@@ -775,11 +784,15 @@ class GeminiCloudService {
             Nguyên tắc chấm bắt buộc:
             - Chấm độc lập theo đúng danh sách ${answerKey.items.size} mục chấm cố định: [$itemIdsOrder].
             - Bước điểm nguyên tử (grading_step): ${answerKey.gradingStep} điểm (mọi mức điểm thành phần và điểm mục chấm phải là bội số của ${answerKey.gradingStep}).
+            - Nếu Atomic Rubric JSON có cấu trúc `context_compact` (lược đồ `schema`, phân mảnh `fragments`, định vị `sites`) và `grading_items` (gồm `reference` và `rules` với `knockout_zero`, `unit_penalties`, `tiered_penalties`, `strict_notes`), BẮT BUỘC áp dụng chính xác chế độ trừ điểm (`deductive_clamped_per_item`):
+              + Kiểm tra `knockout_zero` trước: nếu bài làm vi phạm điều kiện điểm liệt của mục đó thì cho 0.0đ mục đó và nêu rõ mã lỗi.
+              + Đếm số lỗi cụ thể trên bài làm, tra cứu đúng mã lỗi trong `unit_penalties` (trừ theo từng lỗi `deduct_per_err` hoặc mức cố định `deduct`) và `tiered_penalties` (tra khung `range` số lỗi để lấy mức `deduct` hoặc `set_item_zero`), cộng tổng điểm trừ rồi lấy `max_score - tổng_điểm_trừ` (không âm).
+              + Tuân thủ nghiêm ngặt các `strict_notes` (ví dụ ký hiệu `≤`, `∧`, thứ tự kết trên cây truy vấn, thuộc tính kết mảnh dọc A và B).
             - TUÂN THỦ CƠ CHẾ "BẰNG CHỨNG TRƯỚC - ĐIỂM SAU" (Evidence-First):
               + Bước A (`studentEvidence`): Đọc chữ viết tay trên ảnh, trích dẫn ngắn gọn nguyên văn biểu thức đại số quan hệ, câu lệnh SQL/Trigger, đồ thị truy vấn hoặc lập luận mà sinh viên đã viết ở mục đó.
-              + Bước B (`deductionReason`): Đối chiếu bằng chứng vừa trích dẫn với từng tiêu chí nguyên tử (`c_id`) trong Atomic Rubric để chỉ rõ lỗi/ý thiếu và mức điểm bị trừ (ví dụ "-0.75đ: Thiếu kiểm tra 3 điều kiện đúng đắn phân mảnh", hoặc "Không trừ điểm (0đ)" nếu đạt toàn bộ tiêu chí). Không quá 75 chữ.
+              + Bước B (`deductionReason`): Đối chiếu bằng chứng vừa trích dẫn với từng quy tắc/tiêu chí (`code` / `c_id`) trong Atomic Rubric để chỉ rõ mã lỗi/ý thiếu và mức điểm bị trừ (ví dụ "-0.25đ [Q1b_OPS]: Viết '<=' thay vì '≤'" hoặc "Không trừ điểm (0đ)" nếu đạt toàn bộ tiêu chí). Không quá 75 chữ.
               + Bước C (`comment`): Tóm tắt nhận xét ngắn gọn, khách quan (không quá 75 chữ).
-              + Bước D (`needsVerification` & `verificationNote`): Nếu chữ viết tay quá xấu/tẩy xóa mờ không rõ ký hiệu (σ, π, ⋈, ⋉) hoặc cách giải khác lạ còn phân vân, BẮT BUỘC đặt `needsVerification = true` và ghi rõ điểm phân vân vào `verificationNote` để Giảng viên quyết định.
+              + Bước D (`needsVerification` & `verificationNote`): Nếu chữ viết tay quá xấu/tẩy xóa mờ không rõ ký hiệu (σ, π, ⋈, ⋉, ≤, ∧) hoặc cách giải khác lạ còn phân vân, BẮT BUỘC đặt `needsVerification = true` và ghi rõ điểm phân vân vào `verificationNote` để Giảng viên quyết định.
               + Bước E (`earnedScore`): Chốt số điểm đạt được của mục đó dựa trên bằng chứng và mức trừ điểm ở trên (không vượt quá `maxScore`). Không cần tính tổng điểm toàn bài vì ứng dụng Android sẽ tự cộng tổng điểm.
 
             === 2. ATOMIC RUBRIC JSON CỐ ĐỊNH (BAREM NGUYÊN TỬ) ===

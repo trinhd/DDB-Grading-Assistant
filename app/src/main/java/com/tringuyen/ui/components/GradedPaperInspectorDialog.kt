@@ -24,11 +24,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.Error
-import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Terminal
@@ -554,7 +554,7 @@ private fun EvaluationDetailCard(eval: ItemEvaluation) {
         GradeStatus.CORRECT -> Triple(GradeGreenCorrect, "Đúng hoàn toàn", Icons.Default.CheckCircle)
         GradeStatus.PARTIAL_OR_VERIFY -> {
             if (eval.needsVerification) {
-                Triple(GradeOrangePartial, "❓ Cần người chấm xác minh", Icons.Default.HelpOutline)
+                Triple(GradeOrangePartial, "❓ Cần người chấm xác minh", Icons.AutoMirrored.Filled.HelpOutline)
             } else {
                 Triple(GradeOrangePartial, "Có sai / Trừ điểm một phần", Icons.Default.Warning)
             }
@@ -641,7 +641,7 @@ private fun EvaluationDetailCard(eval: ItemEvaluation) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            Icons.Default.HelpOutline,
+                            Icons.AutoMirrored.Filled.HelpOutline,
                             contentDescription = "Cần xác minh",
                             tint = GradeOrangePartial,
                             modifier = Modifier.size(18.dp)

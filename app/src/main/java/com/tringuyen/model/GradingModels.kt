@@ -84,7 +84,8 @@ data class RubricItem(
     val expectedAnswer: String,
     val gradingGuide: String, // Cách chấm điểm: trừ điểm, châm chước, lưu ý
     val toleranceNotes: String,
-    val atomicCriteria: List<AtomicCriterion> = emptyList()
+    val atomicCriteria: List<AtomicCriterion> = emptyList(),
+    val rawAtomicJson: String = "" // Lưu nguyên bản JSON mục chấm nếu nhập từ file Atomic Rubric JSON có sẵn
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -93,6 +94,9 @@ data class RubricItem(
         put("expectedAnswer", expectedAnswer)
         put("gradingGuide", gradingGuide)
         put("toleranceNotes", toleranceNotes)
+        if (rawAtomicJson.isNotBlank()) {
+            put("rawAtomicJson", rawAtomicJson)
+        }
         val cArr = JSONArray()
         atomicCriteria.forEach { cArr.put(it.toJson()) }
         put("atomicCriteria", cArr)
@@ -102,25 +106,30 @@ data class RubricItem(
      * Bản JSON nén cô đọng (Atomic Rubric JSON) chỉ chứa các tiêu chí nguyên tử và quy tắc trừ điểm cốt lõi,
      * dùng để đặt vào phần đầu bất biến (Prefix Stability) khi chấm hàng loạt, cắt giảm 60%-80% token thừa.
      */
-    fun toCompactAtomicRubricJson(): JSONObject = JSONObject().apply {
-        put("q_id", id)
-        put("title", questionTitle.take(110))
-        put("max_score", maxScore)
-        val cArr = JSONArray()
-        if (atomicCriteria.isNotEmpty()) {
-            atomicCriteria.forEach { cArr.put(it.toJson()) }
-        } else {
-            cArr.put(
-                JSONObject().apply {
-                    put("c_id", "${id}_1")
-                    put("points", maxScore)
-                    put("requirement", expectedAnswer.take(240))
-                    put("accepted_variants", JSONArray().put(toleranceNotes.take(140)))
-                    put("deduction_rule", gradingGuide.take(200))
-                }
-            )
+    fun toCompactAtomicRubricJson(): JSONObject {
+        if (rawAtomicJson.isNotBlank()) {
+            runCatching { return JSONObject(rawAtomicJson) }
         }
-        put("criteria", cArr)
+        return JSONObject().apply {
+            put("q_id", id)
+            put("title", questionTitle.take(110))
+            put("max_score", maxScore)
+            val cArr = JSONArray()
+            if (atomicCriteria.isNotEmpty()) {
+                atomicCriteria.forEach { cArr.put(it.toJson()) }
+            } else {
+                cArr.put(
+                    JSONObject().apply {
+                        put("c_id", "${id}_1")
+                        put("points", maxScore)
+                        put("requirement", expectedAnswer.take(240))
+                        put("accepted_variants", JSONArray().put(toleranceNotes.take(140)))
+                        put("deduction_rule", gradingGuide.take(200))
+                    }
+                )
+            }
+            put("criteria", cArr)
+        }
     }
 
     companion object {
@@ -140,7 +149,8 @@ data class RubricItem(
                 expectedAnswer = obj.optString("expectedAnswer", ""),
                 gradingGuide = obj.optString("gradingGuide", ""),
                 toleranceNotes = obj.optString("toleranceNotes", ""),
-                atomicCriteria = criteriaList
+                atomicCriteria = criteriaList,
+                rawAtomicJson = obj.optString("rawAtomicJson", "")
             )
         }
     }
@@ -161,7 +171,8 @@ data class AnswerKeyAnalysis(
     val gradingStep: Double = 0.25,
     val inputTokens: Int = 0,
     val outputTokens: Int = 0,
-    val cachedInputTokens: Int = 0
+    val cachedInputTokens: Int = 0,
+    val directAtomicRubricJson: String = "" // Lưu nguyên bản tài liệu Atomic Rubric JSON nếu nhập trực tiếp file .json
 ) {
     val totalTokens: Int
         get() = inputTokens + outputTokens
@@ -169,14 +180,22 @@ data class AnswerKeyAnalysis(
     val totalAtomicCriteriaCount: Int
         get() = items.sumOf { it.atomicCriteria.size.coerceAtLeast(1) }
 
-    fun toCompactAtomicRubricDocumentJson(): JSONObject = JSONObject().apply {
-        put("course", courseName)
-        put("total_score", totalScore)
-        put("grading_step", gradingStep)
-        put("general_rules", generalInstructions.take(360))
-        val qArr = JSONArray()
-        items.forEach { qArr.put(it.toCompactAtomicRubricJson()) }
-        put("questions", qArr)
+    val isPrebuiltAtomicJson: Boolean
+        get() = directAtomicRubricJson.isNotBlank() || sourceFormat.equals("JSON", ignoreCase = true)
+
+    fun toCompactAtomicRubricDocumentJson(): JSONObject {
+        if (directAtomicRubricJson.isNotBlank()) {
+            runCatching { return JSONObject(directAtomicRubricJson) }
+        }
+        return JSONObject().apply {
+            put("course", courseName)
+            put("total_score", totalScore)
+            put("grading_step", gradingStep)
+            put("general_rules", generalInstructions.take(360))
+            val qArr = JSONArray()
+            items.forEach { qArr.put(it.toCompactAtomicRubricJson()) }
+            put("questions", qArr)
+        }
     }
 
     fun toJson(): JSONObject = JSONObject().apply {
@@ -191,6 +210,9 @@ data class AnswerKeyAnalysis(
         put("inputTokens", inputTokens)
         put("outputTokens", outputTokens)
         put("cachedInputTokens", cachedInputTokens)
+        if (directAtomicRubricJson.isNotBlank()) {
+            put("directAtomicRubricJson", directAtomicRubricJson)
+        }
         val arr = JSONArray()
         items.forEach { arr.put(it.toJson()) }
         put("items", arr)
@@ -215,7 +237,8 @@ data class AnswerKeyAnalysis(
                 gradingStep = obj.optDouble("gradingStep", 0.25).coerceAtLeast(0.05),
                 inputTokens = obj.optInt("inputTokens", 0).coerceAtLeast(0),
                 outputTokens = obj.optInt("outputTokens", 0).coerceAtLeast(0),
-                cachedInputTokens = obj.optInt("cachedInputTokens", 0).coerceAtLeast(0)
+                cachedInputTokens = obj.optInt("cachedInputTokens", 0).coerceAtLeast(0),
+                directAtomicRubricJson = obj.optString("directAtomicRubricJson", "")
             )
         }
     }
