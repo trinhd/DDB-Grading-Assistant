@@ -351,7 +351,7 @@ fun GradedPaperInspectorDialog(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(Color(0xFF0F172A))
+                                .background(Color(0xFF050308))
                         ) {
                             Row(
                                 modifier = Modifier

@@ -474,7 +474,7 @@ private fun OverallScoreDistributionCard(
         Triple("Kém\n(<4.0)", scores.count { it < 4.0 }, GradeRedWrong),
         Triple("Yếu\n(4.0-4.9)", scores.count { it in 4.0..4.99 }, Color(0xFFF97316)),
         Triple("TB\n(5.0-6.4)", scores.count { it in 5.0..6.49 }, GradeOrangePartial),
-        Triple("Khá\n(6.5-7.9)", scores.count { it in 6.5..7.99 }, Color(0xFF38BDF8)),
+        Triple("Khá\n(6.5-7.9)", scores.count { it in 6.5..7.99 }, Color(0xFFC084FC)),
         Triple("Giỏi\n(8.0-10)", scores.count { it >= 8.0 }, GradeGreenCorrect)
     )
     val maxBucket = (buckets.maxOfOrNull { it.second } ?: 1).coerceAtLeast(1)

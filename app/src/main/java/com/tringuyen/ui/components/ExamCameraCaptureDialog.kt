@@ -206,7 +206,7 @@ fun ExamCameraCaptureDialog(
                         .aspectRatio(targetRatio)
                         .clip(RoundedCornerShape(18.dp))
                         .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(18.dp))
-                        .background(Color(0xFF0F172A)),
+                        .background(Color(0xFF050308)),
                     contentAlignment = Alignment.Center
                 ) {
                     if (hasCameraPermission && cameraErrorText == null) {
@@ -248,7 +248,7 @@ fun ExamCameraCaptureDialog(
                             Icon(
                                 imageVector = Icons.Default.CameraAlt,
                                 contentDescription = "Camera",
-                                tint = Color(0xFF38BDF8),
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(48.dp)
                             )
                             Spacer(modifier = Modifier.height(12.dp))
