@@ -212,7 +212,7 @@ object ExamImageAnnotator {
 
     /**
      * Vẽ khung thông tin chấm cho 1 Mục chấm (Điểm, Nhận xét, Trừ điểm, Ký hiệu phân biệt):
-     * - Độ rộng khung: 33% chiều ngang trang giấy
+     * - Độ rộng khung: 37% chiều ngang trang giấy
      * - Cỡ chữ tăng gấp 3 lần để hiển thị to, rõ ràng trên ảnh bài thi
      * - Không chồng lấn lên nhau & Ưu tiên vùng trống ít nét chữ nhất
      */
@@ -228,8 +228,8 @@ object ExamImageAnnotator {
     ): RectF {
         val w = bitmap.width.toFloat()
 
-        // Giảm độ rộng khung xuống đúng 33% chiều ngang trang ảnh
-        val boxWidth = (w * 0.33f).coerceIn(220f * scale, w * 0.33f)
+        // Độ rộng khung thông tin cho từng Mục chấm là 37% chiều ngang trang ảnh
+        val boxWidth = (w * 0.37f).coerceIn(220f * scale, w * 0.37f)
         val innerPad = 16f * scale
         val textContentWidth = (boxWidth - innerPad * 2).toInt().coerceAtLeast(140)
 
@@ -282,7 +282,7 @@ object ExamImageAnnotator {
         val bodyContent = buildString {
             append("• NX: ${eval.comment}")
             append("\n• Trừ: ${eval.deductionReason}")
-            if (eval.needsVerification && eval.verificationNote.isNotBlank()) {
+            if (eval.needsVerification && eval.verificationNote.isNotBlank() && eval.verificationNote != eval.comment) {
                 append("\n• [?] XM: ${eval.verificationNote}")
             }
         }

@@ -104,8 +104,12 @@ object ExportReportGenerator {
                     val eval = result.itemEvaluations.find { it.itemId == rubricItem.id }
                     if (eval != null) {
                         row.add(quoteCsv("${formatDecimal(eval.earnedScore)}/${formatDecimal(eval.maxScore)}"))
-                        val commentWithVerify = if (eval.needsVerification && eval.verificationNote.isNotBlank()) {
-                            "${eval.comment} [CẦN XÁC MINH: ${eval.verificationNote}]"
+                        val commentWithVerify = if (eval.needsVerification) {
+                            if (eval.verificationNote.isNotBlank() && eval.verificationNote != eval.comment) {
+                                "${eval.comment} [CẦN XÁC MINH: ${eval.verificationNote}]"
+                            } else {
+                                "[CẦN XÁC MINH] ${eval.comment}"
+                            }
                         } else {
                             eval.comment
                         }
@@ -179,7 +183,7 @@ object ExportReportGenerator {
         )
 
         // Khung KPI tổng quan
-        val kpiTop = 98f
+        val kpiTop = 94f
         drawSummaryKpiCards(
             canvas = c1,
             top = kpiTop,
@@ -193,25 +197,25 @@ object ExportReportGenerator {
         )
 
         // Biểu đồ 1: Phổ điểm thi toàn lớp (Histogram 5 mức điểm)
-        val chart1Top = 192f
+        val chart1Top = 176f
         drawOverallScoreDistributionChart(
             canvas = c1,
             left = 36f,
             top = chart1Top,
             right = pageWidth - 36f,
-            bottom = chart1Top + 185f,
+            bottom = chart1Top + 168f,
             scores = scores,
             totalMax = answerKey.totalScore
         )
 
         // Biểu đồ 2: Thống kê điểm trung bình & tỷ lệ Đúng / Có sai & Cần xác minh / Sai của từng Câu hỏi / Mục chấm
-        val chart2Top = 398f
+        val chart2Top = 356f
         drawPerItemPerformanceChart(
             canvas = c1,
             left = 36f,
             top = chart2Top,
             right = pageWidth - 36f,
-            bottom = pageHeight - 45f,
+            bottom = pageHeight - 36f,
             gradedStudents = gradedStudents,
             rubricItems = answerKey.items
         )
@@ -473,22 +477,28 @@ object ExportReportGenerator {
 
         if (rubricItems.isEmpty()) return
 
-        val startY = top + 58f
-        val availableHeight = (bottom - startY - 14f).coerceAtLeast(100f)
-        val rowHeight = (availableHeight / rubricItems.size.coerceAtLeast(1)).coerceAtMost(58f)
+        val startY = top + 54f
+        val availableHeight = (bottom - startY - 12f).coerceAtLeast(120f)
+        val rowHeight = (availableHeight / rubricItems.size.coerceAtLeast(1)).coerceIn(33f, 52f)
 
         val itemTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#0F172A")
-            textSize = 10f
+            textSize = 9.8f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
         val statTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#334155")
-            textSize = 9.5f
+            textSize = 9.2f
+        }
+        val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#E2E8F0")
+            strokeWidth = 0.8f
         }
 
         rubricItems.forEachIndexed { idx, item ->
             val y = startY + idx * rowHeight
+            if (y + 26f > bottom - 4f) return@forEachIndexed
+
             val evals = gradedStudents.mapNotNull { st ->
                 st.gradingResult?.itemEvaluations?.find { it.itemId == item.id }
             }
@@ -499,31 +509,38 @@ object ExportReportGenerator {
             val orangeCount = evals.count { it.status == GradeStatus.PARTIAL_OR_VERIFY }
             val redCount = evals.count { it.status == GradeStatus.WRONG }
 
+            val line1Y = y + 11.5f
+            val lineGap = (rowHeight * 0.43f).coerceIn(14.5f, 17.5f)
+            val line2Y = line1Y + lineGap
+
+            // Dòng 1: Tên câu hỏi / mục chấm
             canvas.drawText(
-                "[${item.id}] ${item.questionTitle.take(52)}",
+                "[${item.id}] ${item.questionTitle.take(70)}",
                 left + 14f,
-                y + 12f,
+                line1Y,
                 itemTitlePaint
             )
+
+            // Dòng 2 (Bên trái): Thống kê điểm trung bình & số lượng sinh viên từng mức
             canvas.drawText(
                 "TB: ${formatDecimal(avgEarned)}/${formatDecimal(item.maxScore)}đ (${(avgRatio * 100).toInt()}%)  |  Đúng: $greenCount • Một phần/Xác minh: $orangeCount • Sai: $redCount",
                 left + 14f,
-                y + 25f,
+                line2Y,
                 statTextPaint
             )
 
-            // Thanh tiến trình phổ điểm của mục chấm
-            val barLeft = left + 14f
-            val barRight = right - 18f
+            // Dòng 2 (Bên phải): Thanh tiến trình phổ điểm 3 màu nằm ngang hàng với dòng thống kê, không chiếm thêm dòng dọc thứ 3
+            val barLeft = right - 172f
+            val barRight = right - 16f
             val barWidth = barRight - barLeft
-            val barTop = y + 31f
-            val barBottom = barTop + 11f
+            val barTop = line2Y - 7.5f
+            val barBottom = line2Y + 1.5f
 
             val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#E2E8F0")
                 style = Paint.Style.FILL
             }
-            canvas.drawRoundRect(RectF(barLeft, barTop, barRight, barBottom), 5f, 5f, trackPaint)
+            canvas.drawRoundRect(RectF(barLeft, barTop, barRight, barBottom), 4f, 4f, trackPaint)
 
             if (evals.isNotEmpty()) {
                 val total = evals.size.toFloat()
@@ -546,6 +563,12 @@ object ExportReportGenerator {
                     val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#EF4444") }
                     canvas.drawRect(curX, barTop, curX + wRed, barBottom, p)
                 }
+            }
+
+            // Đường kẻ phân cách nhẹ giữa các câu hỏi giúp tách biệt rõ ràng
+            if (idx < rubricItems.size - 1) {
+                val divY = y + rowHeight - 2.5f
+                canvas.drawLine(left + 14f, divY, right - 16f, divY, dividerPaint)
             }
         }
     }

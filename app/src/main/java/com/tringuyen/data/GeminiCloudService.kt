@@ -498,8 +498,9 @@ class GeminiCloudService {
      * - Prefix Stability (Bất biến phần đầu):
      *   + `system_instruction` chứa: Quy tắc chấm cố định + Atomic Rubric JSON đã nén + Few-shot Calibration (2 ví dụ mẫu môn CSDLPT) + Lưu ý giảng viên.
      *   + TUYỆT ĐỐI KHÔNG chứa MSSV, Họ tên, số trang hay timestamp ở phần đầu để luôn trúng Implicit Context Cache của Gemini.
-     * - Phần cuối `contents` mới đưa thông tin bài làm của sinh viên (kèm bản OCR đã lưu từ lần trước nếu có + ảnh bài làm).
-     * - Ép `responseSchema` với thứ tự trường: `studentEvidence` (Bằng chứng trước) -> `deductionReason` -> `comment` -> `needsVerification` -> `verificationNote` -> `earnedScore` (Điểm sau).
+     * - Phần cuối `contents` mới đưa thông tin bài làm của sinh viên (không đính kèm lại cachedOcrTranscript cũ để tiết kiệm Input Token).
+     * - Ép `responseSchema` siêu gọn (loại bỏ `ev` và `vNote`, gộp bằng chứng lỗi vào `ded`, gộp ghi chú xác minh vào `cmt`):
+     *   `id` -> `ded` (Bằng chứng lỗi & trừ điểm trước) -> `cmt` (Nhận xét / Lý do xác minh) -> `ver` -> `score` (Điểm sau) -> `page` -> `x` -> `y`.
      * - Khóa `temperature = 0.0`.
      * - App Kotlin tự kiểm tra ràng buộc điểm theo bước `gradingStep = 0.25` và tự cộng tổng điểm.
      */
@@ -530,25 +531,21 @@ class GeminiCloudService {
             val url = "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent?key=$effectiveKey"
 
             // 1. TẠO PHẦN ĐẦU BẤT BIẾN (INVARIANT PREFIX) CHO SYSTEM INSTRUCTION ĐỂ TỐI ĐA HÓA CONTEXT CACHING
-            // Tuyệt đối không đưa MSSV, tên sinh viên, số thứ tự bài hay timestamp vào khối này!
-            val compactAtomicRubricJson = answerKey.toCompactAtomicRubricDocumentJson().toString(2)
+            // Dùng .toString() (JSON nén 1 dòng không khoảng trắng thụt lề) để giảm ~15%-20% Input Token của Barem
+            val compactAtomicRubricJson = answerKey.toCompactAtomicRubricDocumentJson().toString()
             val invariantSystemPrefix = buildInvariantGradingSystemInstruction(
                 answerKey = answerKey,
                 compactAtomicRubricJson = compactAtomicRubricJson,
                 userGradingNotes = userGradingNotes
             )
 
-            // 2. PHẦN CUỐI BIẾN THIÊN (CHỈ CHỨA BÀI LÀM CỦA SINH VIÊN ĐANG CHẤM)
+            // 2. PHẦN CUỐI BIẾN THIÊN (CHỈ CHỨA ẢNH BÀI LÀM CỦA SINH VIÊN ĐANG CHẤM, BỎ ĐÍNH KÈM LẠI CACHED OCR CŨ)
             val userPartsArray = JSONArray()
             val studentSubmissionHeader = buildString {
                 appendLine("=== BÀI LÀM CỦA SINH VIÊN CẦN CHẤM ===")
                 appendLine("- MSSV: ${student.mssv}")
                 appendLine("- Họ và tên: ${student.fullName}")
                 appendLine("- Tổng số trang ảnh bài làm: ${student.originalImagePaths.size} trang (pageIndex từ 0 đến ${student.originalImagePaths.size - 1}).")
-                if (student.cachedOcrTranscript.isNotBlank()) {
-                    appendLine("- Bản nhận diện chữ viết tay đã lưu từ lần quét trước (dùng để đối chiếu nhanh cùng ảnh):")
-                    appendLine(student.cachedOcrTranscript.take(1800))
-                }
             }
             userPartsArray.put(JSONObject().put("text", studentSubmissionHeader))
 
@@ -558,10 +555,10 @@ class GeminiCloudService {
                 if (file.exists()) {
                     val bmp = BitmapFactory.decodeFile(path)
                     if (bmp != null) {
-                        val b64 = encodeBitmapToBase64(bmp, maxDim = 1560)
-                        imageTechDetails.add("Trang ${idx + 1}: ${file.name} (${bmp.width}x${bmp.height}px, Base64=${b64.length / 1024}KB)")
+                        val b64 = encodeBitmapToBase64(bmp, maxDim = 1280)
+                        imageTechDetails.add("Trang ${idx + 1}: ${file.name} (${bmp.width}x${bmp.height}px -> maxDim=1280px, Base64=${b64.length / 1024}KB)")
                         userPartsArray.put(
-                            JSONObject().put("text", "Ảnh trang bài thi thứ ${idx + 1} (pageIndex = $idx):")
+                            JSONObject().put("text", "Trang ${idx + 1} (page=$idx):")
                         )
                         userPartsArray.put(
                             JSONObject().put(
@@ -626,50 +623,53 @@ class GeminiCloudService {
                 for (i in 0 until evalsArr.length()) {
                     val eObj = evalsArr.optJSONObject(i) ?: continue
                     val id = eObj.optString("id", eObj.optString("itemId", "")).trim()
-                    val rawEvidence = trimToMaxWords(
+                    val rawEvidenceLegacy = trimToMaxWords(
                         eObj.optString("ev", eObj.optString("studentEvidence", "")),
                         25
                     )
-                    val isUnanswered = rawEvidence.equals("Không làm", ignoreCase = true) ||
-                        rawEvidence.equals("Khong lam", ignoreCase = true) ||
-                        rawEvidence.equals("Bỏ trống", ignoreCase = true)
-
-                    val rawDeductInput = eObj.optString("ded", eObj.optString("deductionReason", "")).trim()
-                    val rawCommentInput = eObj.optString("cmt", eObj.optString("comment", "")).trim()
+                    val rawDeductInput = trimToMaxWords(
+                        eObj.optString("ded", eObj.optString("deductionReason", "")).trim(),
+                        25
+                    )
+                    val rawCommentInput = trimToMaxWords(
+                        eObj.optString("cmt", eObj.optString("comment", "")).trim(),
+                        25
+                    )
                     val needsVerify = eObj.optBoolean("ver", eObj.optBoolean("needsVerification", false))
-                    val rawVerifyNote = if (needsVerify) {
-                        trimToMaxWords(eObj.optString("vNote", eObj.optString("verificationNote", "")), 25)
-                    } else {
-                        ""
-                    }
+                    val rawScoreInput = eObj.optDouble("score", eObj.optDouble("earnedScore", 0.0))
+
+                    val isUnanswered = rawScoreInput < 0.0 ||
+                        rawCommentInput.equals("KL", ignoreCase = true) ||
+                        rawCommentInput.equals("Không làm", ignoreCase = true) ||
+                        rawCommentInput.equals("Khong lam", ignoreCase = true) ||
+                        rawCommentInput.equals("Bỏ trống", ignoreCase = true) ||
+                        rawDeductInput.equals("KL", ignoreCase = true) ||
+                        rawDeductInput.equals("Không làm", ignoreCase = true) ||
+                        rawEvidenceLegacy.equals("Không làm", ignoreCase = true)
 
                     val rawEarned = if (isUnanswered) {
                         0.0
                     } else {
-                        quantizeToStep(
-                            eObj.optDouble("score", eObj.optDouble("earnedScore", 0.0)).coerceAtLeast(0.0),
-                            step
-                        )
+                        quantizeToStep(rawScoreInput.coerceAtLeast(0.0), step)
                     }
 
                     val eval = ItemEvaluation(
                         itemId = id.ifBlank { "C${i + 1}" },
                         questionTitle = "Câu ${i + 1}",
-                        studentEvidence = if (isUnanswered) "Không làm" else rawEvidence,
+                        studentEvidence = if (isUnanswered) "KL" else rawEvidenceLegacy,
                         earnedScore = rawEarned,
                         maxScore = 1.0,
-                        comment = if (isUnanswered) {
-                            trimToMaxWords(rawCommentInput.ifBlank { "Không làm" }, 25)
-                        } else {
-                            trimToMaxWords(rawCommentInput.ifBlank { "Đúng barem" }, 25)
-                        },
-                        deductionReason = if (isUnanswered) {
-                            trimToMaxWords(rawDeductInput.ifBlank { "Không làm" }, 25)
-                        } else {
-                            trimToMaxWords(rawDeductInput.ifBlank { "0đ" }, 25)
-                        },
+                        comment = rawCommentInput,
+                        deductionReason = rawDeductInput,
                         needsVerification = needsVerify,
-                        verificationNote = rawVerifyNote,
+                        verificationNote = if (needsVerify) {
+                            trimToMaxWords(
+                                eObj.optString("vNote", eObj.optString("verificationNote", "")).ifBlank { rawCommentInput },
+                                25
+                            )
+                        } else {
+                            ""
+                        },
                         pageIndex = eObj.optInt("page", eObj.optInt("pageIndex", 0))
                             .coerceIn(0, (student.originalImagePaths.size - 1).coerceAtLeast(0)),
                         boxXNorm = eObj.optDouble("x", eObj.optDouble("boxXNorm", 0.52))
@@ -682,13 +682,18 @@ class GeminiCloudService {
                     parsedMap[eval.itemId] = eval
                 }
 
-                // 3. CODE ỨNG DỤNG KOTLIN TỰ GẮN QUESTION TITLE, MAX SCORE, KIỂM TRA BƯỚC ĐIỂM 0.25Đ VÀ TỰ CỘNG TỔNG ĐIỂM
+                // 3. CODE ỨNG DỤNG KOTLIN TỰ GẮN QUESTION TITLE, MAX SCORE, ĐIỀN CHUỖI MẶC ĐỊNH KHI AI TRẢ RỖNG "" VÀ TỰ CỘNG TỔNG ĐIỂM
                 val finalEvaluations = answerKey.items.mapIndexed { idx, rubric ->
                     val matched = parsedMap[rubric.id]
                         ?: parsedMap.entries.firstOrNull { it.key.equals(rubric.id, ignoreCase = true) }?.value
                         ?: parsedMap.values.elementAtOrNull(idx)
                     if (matched != null) {
-                        val isUnansweredItem = matched.studentEvidence.equals("Không làm", ignoreCase = true)
+                        val isUnansweredItem = matched.studentEvidence.equals("KL", ignoreCase = true) ||
+                            matched.comment.equals("KL", ignoreCase = true) ||
+                            matched.comment.equals("Không làm", ignoreCase = true) ||
+                            matched.deductionReason.equals("KL", ignoreCase = true) ||
+                            matched.deductionReason.equals("Không làm", ignoreCase = true)
+
                         val clampedAndSteppedScore = if (isUnansweredItem) {
                             0.0
                         } else {
@@ -697,25 +702,49 @@ class GeminiCloudService {
                                 step
                             ).coerceIn(0.0, rubric.maxScore)
                         }
+
+                        val isFullScore = !isUnansweredItem && clampedAndSteppedScore >= rubric.maxScore - 0.001
+
                         val finalDeduct = when {
-                            isUnansweredItem && (matched.deductionReason == "0đ" || matched.deductionReason.equals("Không làm", ignoreCase = true)) ->
-                                "-${rubric.maxScore}đ: Không làm"
-                            clampedAndSteppedScore >= rubric.maxScore - 0.001 && matched.deductionReason.isBlank() ->
-                                "0đ"
+                            isUnansweredItem -> "-${rubric.maxScore}đ: Không làm"
+                            isFullScore && matched.deductionReason.isBlank() -> "0đ"
+                            matched.deductionReason.isBlank() -> {
+                                val lost = quantizeToStep((rubric.maxScore - clampedAndSteppedScore).coerceAtLeast(0.0), step)
+                                "-${lost}đ: Thiếu hoặc sai ý theo barem"
+                            }
                             else -> matched.deductionReason
                         }
+
+                        val finalComment = when {
+                            isUnansweredItem -> "Không làm"
+                            isFullScore && matched.comment.isBlank() -> "Đúng hoàn toàn"
+                            matched.comment.isBlank() -> {
+                                if (clampedAndSteppedScore == 0.0) "Sai theo barem" else "Đúng một phần"
+                            }
+                            else -> matched.comment
+                        }
+
+                        val finalVerifyNote = if (matched.needsVerification) {
+                            matched.verificationNote.ifBlank { finalComment }
+                        } else {
+                            ""
+                        }
+
                         matched.copy(
                             itemId = rubric.id,
                             questionTitle = rubric.questionTitle,
+                            studentEvidence = "",
                             earnedScore = clampedAndSteppedScore,
                             maxScore = rubric.maxScore,
-                            deductionReason = finalDeduct
+                            comment = finalComment,
+                            deductionReason = finalDeduct,
+                            verificationNote = finalVerifyNote
                         )
                     } else {
                         ItemEvaluation(
                             itemId = rubric.id,
                             questionTitle = rubric.questionTitle,
-                            studentEvidence = "Không làm",
+                            studentEvidence = "",
                             earnedScore = 0.0,
                             maxScore = rubric.maxScore,
                             comment = "Không làm",
@@ -738,19 +767,11 @@ class GeminiCloudService {
                 val tokenUsage = extractTokenUsage(bodyStr)
                 val totalTokensUsed = tokenUsage.inputTokens + tokenUsage.outputTokens
 
-                val combinedTranscript = buildString {
-                    finalEvaluations.forEach { ev ->
-                        if (ev.studentEvidence.isNotBlank()) {
-                            appendLine("[${ev.itemId}] ${ev.studentEvidence}")
-                        }
-                    }
-                }.trim()
-
                 val rawAnswerChars = answerKey.rawContent.length.coerceAtLeast(1)
                 val atomicChars = compactAtomicRubricJson.length
                 val savedRatioPercent = ((1.0 - (atomicChars.toDouble() / rawAnswerChars.toDouble())) * 100.0)
                     .roundToInt()
-                    .coerceIn(0, 88)
+                    .coerceIn(0, 92)
 
                 val technicalLog = buildString {
                     appendLine("==================================================================")
@@ -761,24 +782,23 @@ class GeminiCloudService {
                     appendLine("Mô hình AI     : $cleanModel (temperature = 0.0 | Stateless | Ultra-Compact Output <= 25 chữ)")
                     appendLine("Thời gian xử lý: ${elapsedMs}ms (HTTP ${response.code})")
                     appendLine("Token sử dụng  : Input = ${tokenUsage.inputTokens} (Trúng Cache = ${tokenUsage.cachedInputTokens}) | Output = ${tokenUsage.outputTokens} | Tổng = $totalTokensUsed")
-                    appendLine("Nén Atomic JSON: ${answerKey.items.size} câu/ý (${answerKey.totalAtomicCriteriaCount} tiêu chí nguyên tử, bước điểm ${step}đ, nén giảm ~$savedRatioPercent% văn bản gốc)")
-                    appendLine("Tối ưu Output  : Bỏ ocrSummary/technicalNotes/questionTitle/maxScore, khóa JSON rút gọn, trần <= 25 chữ/trường, câu bỏ trống trả về 'Không làm'")
+                    appendLine("Nén Atomic JSON: ${answerKey.items.size} câu/ý (${answerKey.totalAtomicCriteriaCount} tiêu chí nguyên tử, bước điểm ${step}đ, JSON 1 dòng giảm ~$savedRatioPercent% văn bản gốc)")
+                    appendLine("Tối ưu Token   : Bỏ ev/vNote (gộp bằng chứng lỗi vào ded, gộp lý do XM vào cmt), chuỗi rỗng \"\" khi đúng 100%, 'KL' khi bỏ trống, ảnh maxDim=1280px")
                     appendLine("Lưu ý người dùng: ${userGradingNotes.ifBlank { "(Không có)" }}")
                     appendLine("------------------------------------------------------------------")
                     appendLine("1. THÔNG TIN ẢNH ĐẦU VÀO (AnhGocBaiLam/${student.mssv}):")
                     imageTechDetails.forEach { appendLine("   - $it") }
                     appendLine("------------------------------------------------------------------")
-                    appendLine("2. CHI TIẾT CHẤM TỪNG MỤC (BẰNG CHỨNG TRƯỚC -> ĐIỂM SAU, TỐI ĐA 25 CHỮ/TRƯỜNG):")
+                    appendLine("2. CHI TIẾT CHẤM TỪNG MỤC (BẰNG CHỨNG LỖI TRONG DED TRƯỚC -> ĐIỂM SAU, TỐI ĐA 25 CHỮ/TRƯỜNG):")
                     finalEvaluations.forEach { ev ->
                         appendLine("   * [${ev.itemId}] ${ev.questionTitle}")
-                        appendLine("     - Bằng chứng : ${ev.studentEvidence.ifBlank { "Không làm" }}")
-                        appendLine("     - Trừ điểm   : ${ev.deductionReason}")
-                        appendLine("     - Nhận xét   : ${ev.comment}")
-                        appendLine("     - Điểm chốt  : ${ev.earnedScore} / ${ev.maxScore} (Trạng thái: ${ev.status})")
-                        if (ev.needsVerification && ev.verificationNote.isNotBlank()) {
-                            appendLine("     - [!] CẦN XÁC MINH: ${ev.verificationNote}")
+                        appendLine("     - Trừ điểm & Bằng chứng lỗi: ${ev.deductionReason}")
+                        appendLine("     - Nhận xét                 : ${ev.comment}")
+                        appendLine("     - Điểm chốt                : ${ev.earnedScore} / ${ev.maxScore} (Trạng thái: ${ev.status})")
+                        if (ev.needsVerification) {
+                            appendLine("     - [!] CẦN XÁC MINH         : ${ev.verificationNote.ifBlank { ev.comment }}")
                         }
-                        appendLine("     - Vị trí vẽ  : Trang ${ev.pageIndex + 1} (x=${ev.boxXNorm}, y=${ev.boxYNorm})")
+                        appendLine("     - Vị trí vẽ                : Trang ${ev.pageIndex + 1} (x=${ev.boxXNorm}, y=${ev.boxYNorm})")
                     }
                     appendLine("==================================================================")
                     appendLine("TỔNG ĐIỂM BÀI THI (DO APP TỰ CỘNG THEO BƯỚC ${step}Đ): $totalEarned / ${answerKey.totalScore}")
@@ -797,7 +817,7 @@ class GeminiCloudService {
                     inputTokens = tokenUsage.inputTokens,
                     outputTokens = tokenUsage.outputTokens,
                     cachedInputTokens = tokenUsage.cachedInputTokens,
-                    extractedOcrTranscript = combinedTranscript
+                    extractedOcrTranscript = ""
                 )
             }
         }
@@ -805,9 +825,9 @@ class GeminiCloudService {
 
     /**
      * Xây dựng phần đầu bất biến (Prefix Stability) cho `system_instruction`:
-     * 1. Quy tắc chấm cố định & Tối ưu Output Token (tối đa 25 chữ/mục, câu không trả lời chỉ ghi "Không làm")
-     * 2. Atomic Rubric JSON cố định
-     * 3. Few-shot Calibration (2 ví dụ mẫu neo độ khắt khe môn CSDL phân tán)
+     * 1. Quy tắc chấm cố định & Tối ưu Output Token cực đại (bỏ `ev` và `vNote`, gộp bằng chứng lỗi vào `ded`, chuỗi rỗng `""` khi đúng 100%, `"KL"` khi bỏ trống)
+     * 2. Atomic Rubric JSON cố định (minified 1 dòng)
+     * 3. Few-shot Calibration (3 ví dụ mẫu neo độ khắt khe môn CSDL phân tán)
      * 4. Lưu ý cố định của giảng viên
      * Tuyệt đối KHÔNG chứa MSSV, tên sinh viên, số trang hay timestamp để đảm bảo 100% Prefix Stability cho Context Caching.
      */
@@ -818,45 +838,44 @@ class GeminiCloudService {
     ): String {
         val itemIdsOrder = answerKey.items.joinToString(", ") { it.id }
         return """
-            === 1. SYSTEM INSTRUCTION: QUY TẮC CHẤM CỐ ĐỊNH & TỐI ƯU TOKEN (STATELESS & EVIDENCE-FIRST) ===
+            === 1. SYSTEM INSTRUCTION: QUY TẮC CHẤM CỐ ĐỊNH & TỐI ƯU TOKEN CỰC ĐẠI ===
             Bạn là Hệ thống AI Khảo thí Chấm thi Tự luận môn "${answerKey.courseName}" (DDB Grading Assistant).
             Nguyên tắc chấm bắt buộc:
             - Chấm độc lập theo đúng danh sách ${answerKey.items.size} mục chấm cố định: [$itemIdsOrder].
             - Bước điểm nguyên tử (grading_step): ${answerKey.gradingStep} điểm (mọi mức điểm phải là bội số của ${answerKey.gradingStep}).
             - Áp dụng chế độ trừ điểm (`deductive_clamped_per_item`) theo `grading_items`:
-              + Kiểm tra `knockout_zero` trước: nếu vi phạm điều kiện điểm liệt thì `score = 0.0` và ghi mã lỗi.
+              + Kiểm tra `knockout_zero` trước: nếu vi phạm điều kiện điểm liệt thì `score = 0.0` và ghi mã lỗi + bằng chứng lỗi vào `ded`.
               + Đếm số lỗi, tra mã lỗi trong `unit_penalties` và `tiered_penalties`, lấy `max_score - tổng_điểm_trừ` (không âm).
               + Tuân thủ nghiêm ngặt `strict_notes` (ký hiệu `≤`, `∧`, thứ tự kết trên cây truy vấn, thuộc tính kết mảnh dọc).
-            - QUY TẮC CÔ ĐỌNG OUTPUT TOKEN (TRẦN TỐI ĐA 25 CHỮ / TRƯỜNG):
-              + TRƯỜNG HỢP SINH VIÊN KHÔNG TRẢ LỜI / BỎ TRỐNG CÂU ĐÓ: Chỉ cần trả về ngắn gọn `ev = "Không làm"`, `ded = "Không làm"`, `cmt = "Không làm"`, `ver = false`, `vNote = ""`, `score = 0.0`. Tuyệt đối không diễn giải dài dòng!
-              + TRƯỜNG HỢP CÓ LÀM BÀI (Tuân thủ thứ tự Bằng chứng trước -> Điểm sau, MỖI TRƯỜNG KHÔNG QUÁ 25 CHỮ):
-                1. `ev` (Bằng chứng <= 25 chữ): Trích dẫn thật cô đọng biểu thức/ý chính SV viết.
-                2. `ded` (Trừ điểm <= 25 chữ): Nếu làm đúng hoàn toàn, chỉ ghi đúng `"0đ"`. Nếu có lỗi, chỉ ghi mã lỗi + số điểm trừ ngắn gọn (VD: `"-0.25đ [Q1b_OPS]: viết <= thay vì ≤"`).
-                3. `cmt` (Nhận xét <= 25 chữ): Nhận xét cực kỳ ngắn gọn, súc tích (VD: `"Đúng hoàn toàn"` hoặc `"Thiếu điều kiện chọn σ, sai toán tử"`).
-                4. `ver` & `vNote`: Chỉ đặt `ver = true` khi chữ quá mờ/tẩy xóa không đọc được ký hiệu hoặc cách giải lạ cần GV xem lại (ghi `vNote` <= 25 chữ). Nếu rõ ràng (`ver = false`), BẮT BUỘC để `vNote = ""` (chuỗi rỗng).
-                5. `score`: Điểm đạt được của câu đó (bội số của ${answerKey.gradingStep}).
+            - QUY TẮC TIẾT KIỆM OUTPUT TOKEN TỐI ĐA (TRẦN TỐI ĐA 25 CHỮ / TRƯỜNG):
+              1. TRƯỜNG HỢP SINH VIÊN KHÔNG LÀM / BỎ TRỐNG CÂU ĐÓ:
+                 Chỉ trả về đúng: `ded = ""`, `cmt = "KL"`, `ver = false`, `score = 0.0` (ứng dụng sẽ tự điền "Không làm").
+              2. TRƯỜNG HỢP SINH VIÊN LÀM ĐÚNG HOÀN TOÀN (100% điểm tối đa, không có lỗi):
+                 Chỉ trả về chuỗi rỗng: `ded = ""`, `cmt = ""`, `ver = false`, `score = <max_score>` (ứng dụng sẽ tự điền "0đ" và "Đúng hoàn toàn").
+              3. TRƯỜNG HỢP CÓ LỖI BỊ TRỪ ĐIỂM HOẶC CẦN XÁC MINH (`ver = true`) — Tuân thủ thứ tự Bằng chứng lỗi trong `ded` trước -> `score` sau:
+                 - `ded` (Bằng chứng lỗi & Trừ điểm <= 25 chữ): Ghi trực tiếp số điểm trừ + mã lỗi + bằng chứng lỗi SV viết trên bài (VD: `"-0.25đ [Q1b_OPS]: SV viết <= thay vì ≤"`).
+                 - `cmt` (Nhận xét / Lý do xác minh <= 25 chữ): Nhận xét cực ngắn gọn phần làm được; nếu `ver = true` (chữ quá mờ/tẩy xóa hoặc cách giải lạ cần GV xem lại), ghi trực tiếp lý do phân vân cần xác minh vào `cmt`.
+                 - `ver`: `true` nếu cần GV xác minh, `false` nếu rõ ràng.
+                 - `score`: Điểm đạt được của câu đó (bội số của ${answerKey.gradingStep}).
 
             === 2. ATOMIC RUBRIC JSON CỐ ĐỊNH (BAREM NGUYÊN TỬ) ===
             $compactAtomicRubricJson
 
             === 3. FEW-SHOT CALIBRATION (NEO ĐỘ KHẮT KHE & ĐỘ CÔ ĐỌNG <= 25 CHỮ) ===
-            [Ví dụ 1 - Làm đúng / Tương đương bản chất]:
-            - `ev`: "Viết Q_i = π(σ(SV_i ⋈ DK_i)), hợp Q1 ∪ Q2 ∪ Q3, dùng nửa kết ⋉."
-            - `ded`: "0đ"
-            - `cmt`: "Đúng bản chất đại số quan hệ và tối ưu truyền thông."
-            - `ver`: false, `vNote`: ""
+            [Ví dụ 1 - Làm đúng hoàn toàn 100% điểm]:
+            - `ded`: ""
+            - `cmt`: ""
+            - `ver`: false, `score`: 1.0
 
-            [Ví dụ 2 - Có lỗi bị trừ điểm theo mã Barem]:
-            - `ev`: "Chỉ ghi biểu thức π và ⋉, thiếu chứng minh 3 điều kiện phân mảnh."
-            - `ded`: "-0.75đ: thiếu kiểm tra Đầy đủ, Tái tạo, Tách biệt."
-            - `cmt`: "Đúng biểu thức nhưng thiếu chứng minh 3 tính chất."
-            - `ver`: false, `vNote`: ""
+            [Ví dụ 2 - Có lỗi bị trừ điểm (gộp bằng chứng lỗi SV viết vào `ded` trước khi chốt `score`)]:
+            - `ded`: "-0.75đ: SV chỉ viết biểu thức π và ⋉, thiếu chứng minh 3 điều kiện phân mảnh."
+            - `cmt`: "Đúng biểu thức đại số nhưng thiếu kiểm tra Đầy đủ, Tái tạo, Tách biệt."
+            - `ver`: false, `score`: 0.25
 
             [Ví dụ 3 - Sinh viên bỏ trống không làm câu đó]:
-            - `ev`: "Không làm"
-            - `ded`: "Không làm"
-            - `cmt`: "Không làm"
-            - `ver`: false, `vNote`: "", `score`: 0.0
+            - `ded`: ""
+            - `cmt`: "KL"
+            - `ver`: false, `score`: 0.0
 
             === 4. LƯU Ý & DẶN DÒ CỐ ĐỊNH CỦA GIẢNG VIÊN ===
             ${userGradingNotes.ifBlank { "Chấm công tâm, bám sát Atomic Rubric JSON, trả lời cô đọng tối đa 25 chữ mỗi trường." }}
@@ -950,11 +969,11 @@ class GeminiCloudService {
 
     /**
      * Schema JSON siêu gọn cho Pha 2 & 3 (Chấm bài thi) nhằm tiết kiệm tối đa Output Token:
-     * - Loại bỏ hoàn toàn các trường dư thừa: `ocrSummary`, `technicalNotes`, `questionTitle`, `maxScore`.
-     * - Rút gọn tên khóa JSON và vẫn giữ đúng thứ tự tuần tự "Bằng chứng trước - Điểm sau":
-     *   `id` -> `ev` (Bằng chứng <=25 chữ) -> `ded` (Trừ điểm <=25 chữ) -> `cmt` (Nhận xét <=25 chữ) ->
-     *   `ver` (Cần xác minh) -> `vNote` (Ghi chú xác minh, rỗng nếu ver=false) -> `score` (Điểm đạt được) ->
-     *   `page` -> `x` -> `y`
+     * - Loại bỏ hoàn toàn: `ocrSummary`, `technicalNotes`, `questionTitle`, `maxScore`, `ev`, `vNote`.
+     * - Giữ đúng 8 khóa ngắn gọn theo thứ tự tuần tự "Bằng chứng lỗi trong `ded` trước -> `score` sau":
+     *   `id` -> `ded` (Bằng chứng lỗi & trừ điểm <=25 chữ, rỗng "" nếu đúng 100% hoặc không làm) ->
+     *   `cmt` (Nhận xét / Lý do xác minh <=25 chữ, rỗng "" nếu đúng 100%, "KL" nếu không làm) ->
+     *   `ver` (Cần xác minh) -> `score` (Điểm đạt được) -> `page` -> `x` -> `y`
      */
     private fun buildExamGradingResponseSchema(): JSONObject {
         val evalItemSchema = JSONObject().apply {
@@ -963,11 +982,9 @@ class GeminiCloudService {
                 "properties",
                 JSONObject().apply {
                     put("id", JSONObject().put("type", "STRING"))
-                    put("ev", JSONObject().put("type", "STRING"))
                     put("ded", JSONObject().put("type", "STRING"))
                     put("cmt", JSONObject().put("type", "STRING"))
                     put("ver", JSONObject().put("type", "BOOLEAN"))
-                    put("vNote", JSONObject().put("type", "STRING"))
                     put("score", JSONObject().put("type", "NUMBER"))
                     put("page", JSONObject().put("type", "INTEGER"))
                     put("x", JSONObject().put("type", "NUMBER"))
@@ -978,11 +995,9 @@ class GeminiCloudService {
                 "propertyOrdering",
                 JSONArray()
                     .put("id")
-                    .put("ev")
                     .put("ded")
                     .put("cmt")
                     .put("ver")
-                    .put("vNote")
                     .put("score")
                     .put("page")
                     .put("x")
@@ -992,11 +1007,9 @@ class GeminiCloudService {
                 "required",
                 JSONArray()
                     .put("id")
-                    .put("ev")
                     .put("ded")
                     .put("cmt")
                     .put("ver")
-                    .put("vNote")
                     .put("score")
                     .put("page")
                     .put("x")

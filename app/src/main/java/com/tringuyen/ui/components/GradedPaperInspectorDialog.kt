@@ -583,7 +583,7 @@ private fun EvaluationDetailCard(eval: ItemEvaluation) {
             }
 
             Spacer(modifier = Modifier.height(8.dp))
-            if (eval.studentEvidence.isNotBlank()) {
+            if (eval.studentEvidence.isNotBlank() && !eval.studentEvidence.equals("Không làm", ignoreCase = true)) {
                 Text(
                     text = "• Bằng chứng bài làm: \"${eval.studentEvidence}\"",
                     style = MaterialTheme.typography.bodySmall,
@@ -603,7 +603,8 @@ private fun EvaluationDetailCard(eval: ItemEvaluation) {
                 style = MaterialTheme.typography.bodyMedium
             )
 
-            if (eval.needsVerification && eval.verificationNote.isNotBlank()) {
+            val verifyDisplay = eval.verificationNote.ifBlank { eval.comment }
+            if (eval.needsVerification && verifyDisplay.isNotBlank()) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Surface(
                     color = GradeOrangePartial.copy(alpha = 0.15f),
@@ -622,7 +623,7 @@ private fun EvaluationDetailCard(eval: ItemEvaluation) {
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Phân vân cần người chấm quyết định: ${eval.verificationNote}",
+                            text = "Phân vân cần người chấm quyết định: $verifyDisplay",
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold,
                             color = GradeOrangePartial

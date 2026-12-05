@@ -24,10 +24,12 @@ import com.tringuyen.model.StudentRecord
 import com.tringuyen.model.ThemeMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -68,6 +70,8 @@ data class DdbUiState(
     val currentGradingMssv: String? = null,
     val gradingProgressCurrent: Int = 0,
     val gradingProgressTotal: Int = 0,
+    val gradingProgressFraction: Float = 0f,
+    val gradingSubStepLabel: String = "",
     val statusBannerMessage: String = "Sẵn sàng chấm thi môn Cơ sở dữ liệu phân tán",
 
     // Xem chi tiết bài làm đã chấm / Vẽ lại thông tin chấm
@@ -758,42 +762,86 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         viewModelScope.launch {
+            val totalCount = ungradedWithImages.size.coerceAtLeast(1)
+            fun computeBatchFraction(studentIndex: Int, subFraction: Float): Float {
+                return ((studentIndex.toFloat() + subFraction.coerceIn(0f, 1f)) / totalCount.toFloat())
+                    .coerceIn(0f, 1f)
+            }
+
             _uiState.update {
                 it.copy(
                     isGradingBatch = true,
                     isStopGradingRequested = false,
                     gradingProgressCurrent = 0,
-                    gradingProgressTotal = ungradedWithImages.size
+                    gradingProgressTotal = totalCount,
+                    gradingProgressFraction = 0.01f,
+                    gradingSubStepLabel = "Khởi tạo phiên chấm loạt $totalCount bài thi..."
                 )
             }
 
             appendLog(
                 LogCategory.AI,
-                "Bắt đầu chấm loạt ${ungradedWithImages.size} bài thi bằng mô hình '${currentState.selectedModel}'..."
+                "Bắt đầu chấm loạt $totalCount bài thi bằng mô hình '${currentState.selectedModel}'..."
             )
 
             for ((index, student) in ungradedWithImages.withIndex()) {
                 _uiState.update {
                     it.copy(
                         currentGradingMssv = student.mssv,
-                        gradingProgressCurrent = index + 1
+                        gradingProgressCurrent = index + 1,
+                        gradingProgressFraction = computeBatchFraction(index, 0.06f),
+                        gradingSubStepLabel = "Chuẩn bị & mã hóa ${student.originalImagePaths.size} trang ảnh bài làm..."
                     )
                 }
 
                 appendLog(
                     LogCategory.AI,
-                    "Đang chấm (${index + 1}/${ungradedWithImages.size}): SV ${student.fullName} (${student.mssv}) gồm ${student.originalImagePaths.size} trang..."
+                    "Đang chấm (${index + 1}/$totalCount): SV ${student.fullName} (${student.mssv}) gồm ${student.originalImagePaths.size} trang..."
                 )
 
-                val gradeRes = geminiService.gradeStudentExamWithAi(
-                    apiKeyInput = _uiState.value.apiKeyInput,
-                    modelName = _uiState.value.selectedModel,
-                    student = student,
-                    answerKey = answerKey,
-                    userGradingNotes = _uiState.value.userGradingNotes
-                )
+                // Ticker cập nhật mượt thanh tiến trình và thời gian thực trong lúc chờ phản hồi từ Gemini Cloud
+                val tickerStartTime = System.currentTimeMillis()
+                val progressTickerJob = launch {
+                    var subFraction = 0.10f
+                    while (isActive) {
+                        delay(220)
+                        val elapsedSec = ((System.currentTimeMillis() - tickerStartTime) / 1000.0)
+                        // Tiến dần mượt mà từ 10% lên tối đa 84% của tiến độ sinh viên hiện tại trong khi chờ AI phản hồi
+                        subFraction = (subFraction + (0.84f - subFraction) * 0.085f).coerceIn(0.10f, 0.84f)
+                        val stageDesc = when {
+                            subFraction < 0.28f -> "Đang tải ảnh lên Gemini & đối chiếu Barem..."
+                            subFraction < 0.58f -> "AI đang đọc chữ viết tay & chấm từng câu (${String.format("%.1f", elapsedSec)}s)..."
+                            else -> "AI đang tổng hợp điểm & kiểm tra bước 0.25đ (${String.format("%.1f", elapsedSec)}s)..."
+                        }
+                        _uiState.update {
+                            it.copy(
+                                gradingProgressFraction = computeBatchFraction(index, subFraction),
+                                gradingSubStepLabel = stageDesc
+                            )
+                        }
+                    }
+                }
+
+                val gradeRes = try {
+                    geminiService.gradeStudentExamWithAi(
+                        apiKeyInput = _uiState.value.apiKeyInput,
+                        modelName = _uiState.value.selectedModel,
+                        student = student,
+                        answerKey = answerKey,
+                        userGradingNotes = _uiState.value.userGradingNotes
+                    )
+                } finally {
+                    progressTickerJob.cancel()
+                }
 
                 gradeRes.onSuccess { examResult ->
+                    _uiState.update {
+                        it.copy(
+                            gradingProgressFraction = computeBatchFraction(index, 0.88f),
+                            gradingSubStepLabel = "Đang vẽ khung điểm & nhận xét lên ${student.originalImagePaths.size} trang ảnh..."
+                        )
+                    }
+
                     val gradedPaths = withContext(Dispatchers.IO) {
                         storageManager.saveStudentTechnicalGradingLog(examResult)
                         ExamImageAnnotator.annotateStudentExamPages(
@@ -817,6 +865,8 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                         storageManager.saveStudents(updatedStudents)
                         state.copy(
                             students = updatedStudents,
+                            gradingProgressFraction = computeBatchFraction(index, 1.0f),
+                            gradingSubStepLabel = "Hoàn tất SV ${student.mssv}: ${examResult.totalEarnedScore}/${examResult.totalMaxScore}đ",
                             totalProcessInputTokens = state.totalProcessInputTokens + examResult.inputTokens,
                             totalProcessOutputTokens = state.totalProcessOutputTokens + examResult.outputTokens,
                             totalProcessCachedInputTokens = state.totalProcessCachedInputTokens + examResult.cachedInputTokens
@@ -835,7 +885,14 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                         "Đã chấm xong SV ${student.fullName} (${student.mssv}): ${examResult.totalEarnedScore}/${examResult.totalMaxScore}đ$verifyNote$tokenNote.",
                         technicalDetail = examResult.technicalLog
                     )
+                    delay(180)
                 }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            gradingProgressFraction = computeBatchFraction(index, 1.0f),
+                            gradingSubStepLabel = "Lỗi chấm SV ${student.mssv}"
+                        )
+                    }
                     appendLog(
                         LogCategory.ERROR,
                         "Lỗi khi chấm bài SV ${student.fullName} (${student.mssv}): ${err.localizedMessage}"
@@ -855,7 +912,9 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
                 it.copy(
                     isGradingBatch = false,
                     isStopGradingRequested = false,
-                    currentGradingMssv = null
+                    currentGradingMssv = null,
+                    gradingProgressFraction = 0f,
+                    gradingSubStepLabel = ""
                 )
             }
             appendLog(LogCategory.INFO, "Hoàn tất phiên chấm bài.")

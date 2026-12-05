@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -1040,8 +1041,24 @@ private fun GradingActionAndProgressCard(
                 }
             }
 
-            // Thanh tiến trình trạng thái (Progress bar) + Animation khi đang hoạt động
+            // Thanh tiến trình trạng thái (Progress bar) + Chỉ số % & Bước xử lý thời gian thực
             if (uiState.isGradingBatch || uiState.isAnalyzingAnswerKey || uiState.isScanningModels || uiState.isExporting) {
+                val targetFraction = if (uiState.isGradingBatch && uiState.gradingProgressTotal > 0) {
+                    if (uiState.gradingProgressFraction > 0f) {
+                        uiState.gradingProgressFraction.coerceIn(0f, 1f)
+                    } else {
+                        ((uiState.gradingProgressCurrent - 1).coerceAtLeast(0).toFloat() / uiState.gradingProgressTotal.toFloat()).coerceIn(0f, 1f)
+                    }
+                } else {
+                    0f
+                }
+                val animatedProgress by animateFloatAsState(
+                    targetValue = targetFraction,
+                    animationSpec = tween(durationMillis = 220, easing = LinearEasing),
+                    label = "grading_progress_anim"
+                )
+                val progressPercent = (animatedProgress * 100f).toInt().coerceIn(0, 100)
+
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1054,7 +1071,10 @@ private fun GradingActionAndProgressCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Box(
                                 modifier = Modifier
                                     .size(10.dp)
@@ -1072,19 +1092,52 @@ private fun GradingActionAndProgressCard(
                                 },
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
+
+                        if (uiState.isGradingBatch && uiState.gradingProgressTotal > 0) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.primary
+                            ) {
+                                Text(
+                                    text = "$progressPercent%",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                        .testTag("grading_progress_percent_badge")
+                                )
+                            }
+                        }
                     }
+
+                    if (uiState.isGradingBatch && uiState.gradingSubStepLabel.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = uiState.gradingSubStepLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
                     Spacer(modifier = Modifier.height(8.dp))
                     if (uiState.isGradingBatch && uiState.gradingProgressTotal > 0) {
-                        val progress = uiState.gradingProgressCurrent.toFloat() / uiState.gradingProgressTotal.toFloat()
                         LinearProgressIndicator(
-                            progress = { progress.coerceIn(0f, 1f) },
+                            progress = { animatedProgress.coerceIn(0f, 1f) },
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(8.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .height(10.dp)
+                                .clip(RoundedCornerShape(5.dp))
                                 .testTag("grading_progress_bar")
                         )
                     } else {
