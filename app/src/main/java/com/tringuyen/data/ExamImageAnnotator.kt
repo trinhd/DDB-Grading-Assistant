@@ -102,7 +102,9 @@ object ExamImageAnnotator {
     }
 
     /**
-     * Vẽ khung thông tin SV (MSSV, Họ tên) và Tổng điểm bài thi ở trang đầu tiên
+     * Vẽ khung thông tin SV (MSSV, Họ tên) và Tổng điểm bài thi ở trang đầu tiên:
+     * - Độ rộng khung: 33% chiều ngang trang giấy
+     * - Cỡ chữ tăng gấp 3 lần, tự động xuống dòng bằng StaticLayout gọn gàng, không để khoảng trống thừa ở đầu khung
      */
     private fun drawFirstPageStudentSummaryBox(
         canvas: Canvas,
@@ -112,9 +114,52 @@ object ExamImageAnnotator {
         layoutSeed: Int
     ): RectF {
         val w = bitmap.width.toFloat()
-        val pad = 18f * scale
-        val boxWidth = (w * 0.44f).coerceIn(320f * scale, w - 40f * scale)
-        val boxHeight = 128f * scale
+        val pad = 14f * scale
+        val boxWidth = (w * 0.33f).coerceIn(240f * scale, w * 0.33f)
+        val innerPadX = 14f * scale
+        val innerPadY = 10f * scale
+        val textContentWidth = (boxWidth - innerPadX * 2).toInt().coerceAtLeast(140)
+
+        val hasVerify = result.itemEvaluations.any { it.needsVerification }
+        val ratio = if (result.totalMaxScore > 0) result.totalEarnedScore / result.totalMaxScore else 0.0
+        val borderColor = when {
+            hasVerify -> Color.parseColor("#F59E0B")
+            ratio >= 0.8 -> Color.parseColor("#10B981")
+            ratio >= 0.5 -> Color.parseColor("#F59E0B")
+            else -> Color.parseColor("#EF4444")
+        }
+
+        // Cỡ chữ tăng gấp 3 lần so với trước, bố cục gọn gàng không để khoảng trống thừa
+        val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#F9A8D4")
+            textSize = 48f * scale
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val infoPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 51f * scale
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val scorePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = borderColor
+            textSize = 68f * scale
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+
+        val verifySuffix = if (hasVerify) " [⚠XM]" else ""
+        val titleLayout = createStaticLayout("DDB AI • ${result.modelUsed}", titlePaint, textContentWidth)
+        val infoLayout = createStaticLayout("${result.fullName} (${result.mssv})", infoPaint, textContentWidth)
+        val scoreLayout = createStaticLayout(
+            "ĐIỂM: ${formatScore(result.totalEarnedScore)}/${formatScore(result.totalMaxScore)}$verifySuffix",
+            scorePaint,
+            textContentWidth
+        )
+
+        val lineGap = 6f * scale
+        val boxHeight = innerPadY * 2 +
+            titleLayout.height + lineGap +
+            infoLayout.height + lineGap +
+            scoreLayout.height
 
         // Ưu tiên góc trên bên phải hoặc góc trên bên trái tùy vùng nào trống hơn
         val topRightCandidate = RectF(w - boxWidth - pad, pad, w - pad, pad + boxHeight)
@@ -129,86 +174,47 @@ object ExamImageAnnotator {
             topRightCandidate
         }
 
-        val hasVerify = result.itemEvaluations.any { it.needsVerification }
-        val ratio = if (result.totalMaxScore > 0) result.totalEarnedScore / result.totalMaxScore else 0.0
-        val borderColor = when {
-            hasVerify -> Color.parseColor("#F59E0B")
-            ratio >= 0.8 -> Color.parseColor("#10B981")
-            ratio >= 0.5 -> Color.parseColor("#F59E0B")
-            else -> Color.parseColor("#EF4444")
-        }
-
-        // Nền trắng ngà bán trong suốt để dễ đọc và không làm tối trang giấy
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(242, 15, 23, 42) // Navy slate đậm nổi bật
+            color = Color.argb(244, 15, 11, 24)
             style = Paint.Style.FILL
         }
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = borderColor
             style = Paint.Style.STROKE
-            strokeWidth = 4.5f * scale
+            strokeWidth = 5f * scale
         }
 
         val radius = 16f * scale
         canvas.drawRoundRect(targetRect, radius, radius, bgPaint)
         canvas.drawRoundRect(targetRect, radius, radius, borderPaint)
 
-        // Thanh nhãn trên cùng
-        val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#38BDF8")
-            textSize = 18f * scale
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        }
-        canvas.drawText(
-            "KẾT QUẢ CHẤM THI - DDB AI",
-            targetRect.left + 16f * scale,
-            targetRect.top + 28f * scale,
-            titlePaint
-        )
+        var currentY = targetRect.top + innerPadY
 
-        val infoPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = 19f * scale
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        }
-        canvas.drawText(
-            "SV: ${result.fullName} (${result.mssv})",
-            targetRect.left + 16f * scale,
-            targetRect.top + 58f * scale,
-            infoPaint
-        )
+        canvas.save()
+        canvas.translate(targetRect.left + innerPadX, currentY)
+        titleLayout.draw(canvas)
+        canvas.restore()
+        currentY += titleLayout.height + lineGap
 
-        val scorePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = borderColor
-            textSize = 26f * scale
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-        }
-        val verifySuffix = if (hasVerify) "  [⚠ CẦN XÁC MINH]" else ""
-        canvas.drawText(
-            "TỔNG ĐIỂM: ${formatScore(result.totalEarnedScore)} / ${formatScore(result.totalMaxScore)}$verifySuffix",
-            targetRect.left + 16f * scale,
-            targetRect.top + 96f * scale,
-            scorePaint
-        )
+        canvas.save()
+        canvas.translate(targetRect.left + innerPadX, currentY)
+        infoLayout.draw(canvas)
+        canvas.restore()
+        currentY += infoLayout.height + lineGap
 
-        val modelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#94A3B8")
-            textSize = 14f * scale
-        }
-        canvas.drawText(
-            "Mô hình: ${result.modelUsed}",
-            targetRect.left + 16f * scale,
-            targetRect.top + 116f * scale,
-            modelPaint
-        )
+        canvas.save()
+        canvas.translate(targetRect.left + innerPadX, currentY)
+        scoreLayout.draw(canvas)
+        canvas.restore()
 
         return targetRect
     }
 
     /**
      * Vẽ khung thông tin chấm cho 1 Mục chấm (Điểm, Nhận xét, Trừ điểm, Ký hiệu phân biệt):
-     * - Không chồng lấn lên nhau
-     * - Ưu tiên vùng trống ít nét chữ nhất
+     * - Độ rộng khung: 33% chiều ngang trang giấy
+     * - Cỡ chữ tăng gấp 3 lần để hiển thị to, rõ ràng trên ảnh bài thi
+     * - Không chồng lấn lên nhau & Ưu tiên vùng trống ít nét chữ nhất
      */
     private fun drawEvaluationAnnotationBox(
         canvas: Canvas,
@@ -221,11 +227,11 @@ object ExamImageAnnotator {
         layoutSeed: Int
     ): RectF {
         val w = bitmap.width.toFloat()
-        val h = bitmap.height.toFloat()
 
-        val boxWidth = (w * 0.44f).coerceIn(300f * scale, w * 0.52f)
-        val innerPad = 14f * scale
-        val textContentWidth = (boxWidth - innerPad * 2).toInt().coerceAtLeast(180)
+        // Giảm độ rộng khung xuống đúng 33% chiều ngang trang ảnh
+        val boxWidth = (w * 0.33f).coerceIn(220f * scale, w * 0.33f)
+        val innerPad = 16f * scale
+        val textContentWidth = (boxWidth - innerPad * 2).toInt().coerceAtLeast(140)
 
         // Xác định màu sắc theo đúng quy định:
         // - Xanh lá: đúng hoàn toàn
@@ -235,43 +241,58 @@ object ExamImageAnnotator {
             GradeStatus.CORRECT -> Triple("#10B981", "#F0FDF4", "✓ ĐÚNG HOÀN TOÀN")
             GradeStatus.PARTIAL_OR_VERIFY -> {
                 if (eval.needsVerification) {
-                    Triple("#F59E0B", "#FFFBEB", "❓⚠ PHÂN VÂN - CẦN XÁC MINH")
+                    Triple("#F59E0B", "#FFFBEB", "❓⚠ CẦN XÁC MINH")
                 } else {
-                    Triple("#F59E0B", "#FFFBEB", "◐ ĐÚNG MỘT PHẦN / CÓ TRỪ ĐIỂM")
+                    Triple("#F59E0B", "#FFFBEB", "◐ ĐÚNG MỘT PHẦN")
                 }
             }
-            GradeStatus.WRONG -> Triple("#EF4444", "#FEF2F2", "✗ SAI HOÀN TOÀN")
+            GradeStatus.WRONG -> Triple("#EF4444", "#FEF2F2", "✗ SAI / 0Đ")
         }
 
         val primaryColor = Color.parseColor(primaryHex)
         val bgColor = Color.parseColor(bgHex)
 
+        // Tăng font size lên gấp 3 lần so với trước (12.5 -> 37.5, 17 -> 51, 15.5 -> 46.5)
+        val badgePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 37.5f * scale // 12.5f * 3
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+
         val headerTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 17f * scale
+            textSize = 51f * scale // 17f * 3
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
 
         val bodyTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#0F172A")
-            textSize = 15.5f * scale
+            textSize = 46.5f * scale // 15.5f * 3
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
         }
 
-        val headerLine = "[${eval.itemId}] ${eval.questionTitle.take(36)}  •  ĐIỂM: ${formatScore(eval.earnedScore)}/${formatScore(eval.maxScore)}"
+        val badgeWidth = if (eval.needsVerification) {
+            (textContentWidth - 52f * scale).toInt().coerceAtLeast(100)
+        } else {
+            textContentWidth
+        }
+        val badgeLayout = createStaticLayout(statusBadge, badgePaint, badgeWidth)
+
+        val headerLine = "[${eval.itemId}] ${formatScore(eval.earnedScore)}/${formatScore(eval.maxScore)}đ"
         val bodyContent = buildString {
-            append("• Nhận xét: ${eval.comment}")
-            append("\n• Trừ điểm: ${eval.deductionReason}")
+            append("• NX: ${eval.comment}")
+            append("\n• Trừ: ${eval.deductionReason}")
             if (eval.needsVerification && eval.verificationNote.isNotBlank()) {
-                append("\n• [?] Cần xác minh: ${eval.verificationNote}")
+                append("\n• [?] XM: ${eval.verificationNote}")
             }
         }
 
         val headerLayout = createStaticLayout(headerLine, headerTextPaint, textContentWidth)
         val bodyLayout = createStaticLayout(bodyContent, bodyTextPaint, textContentWidth)
 
-        val bannerHeight = headerLayout.height + 28f * scale
-        val totalBoxHeight = bannerHeight + bodyLayout.height + 24f * scale
+        val headerGap = 8f * scale
+        val bannerHeight = innerPad + badgeLayout.height + headerGap + headerLayout.height + innerPad
+        val totalBoxHeight = bannerHeight + bodyLayout.height + innerPad * 2
 
         // Tìm vị trí tốt nhất không chồng lấn với các khung đã vẽ và có mật độ mực viết tay thấp nhất
         val bestRect = findBestNonOverlappingBlankPosition(
@@ -289,10 +310,10 @@ object ExamImageAnnotator {
 
         // Vẽ bóng mờ nhẹ giúp khung tách biệt khỏi nền giấy
         val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(40, 0, 0, 0)
+            color = Color.argb(45, 0, 0, 0)
             style = Paint.Style.FILL
         }
-        val radius = 14f * scale
+        val radius = 16f * scale
         canvas.drawRoundRect(
             RectF(bestRect.left + 4f * scale, bestRect.top + 4f * scale, bestRect.right + 4f * scale, bestRect.bottom + 4f * scale),
             radius,
@@ -300,10 +321,10 @@ object ExamImageAnnotator {
             shadowPaint
         )
 
-        // Nền hộp thông tin chấm (độ đục 93% giúp chữ nhận xét cực rõ)
+        // Nền hộp thông tin chấm (độ đục 94% giúp chữ nhận xét cực rõ)
         val boxBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = bgColor
-            alpha = 240
+            alpha = 242
             style = Paint.Style.FILL
         }
         canvas.drawRoundRect(bestRect, radius, radius, boxBgPaint)
@@ -324,48 +345,43 @@ object ExamImageAnnotator {
             headerBgPaint
         )
 
-        // Khung viền ngoài: Nếu là mục CẦN NGƯỜI CHẤM XÁC MINH (needsVerification) thì vẽ viền nét đứt kép + biểu tượng cảnh báo tam giác/dấu hỏi
+        // Khung viền ngoài: Nếu là mục CẦN NGƯỜI CHẤM XÁC MINH (needsVerification) thì vẽ viền nét đứt kép + biểu tượng hình thoi dấu hỏi
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = primaryColor
             style = Paint.Style.STROKE
-            strokeWidth = if (eval.needsVerification) 4.5f * scale else 3f * scale
+            strokeWidth = if (eval.needsVerification) 6f * scale else 4f * scale
             if (eval.needsVerification) {
-                pathEffect = DashPathEffect(floatArrayOf(14f * scale, 7f * scale), 0f)
+                pathEffect = DashPathEffect(floatArrayOf(18f * scale, 9f * scale), 0f)
             }
         }
         canvas.drawRoundRect(bestRect, radius, radius, borderPaint)
 
-        // Vẽ ký hiệu đặc biệt phân biệt màu cam "Cần người chấm xác minh" vs "Có sai/trừ điểm"
-        val badgePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = 12.5f * scale
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-        }
-        canvas.drawText(
-            statusBadge,
-            bestRect.left + innerPad,
-            bestRect.top + 16f * scale,
-            badgePaint
-        )
+        // Vẽ nhãn trạng thái (Đúng / Đúng một phần / Cần xác minh / Sai)
+        val badgeTop = bestRect.top + innerPad
+        canvas.save()
+        canvas.translate(bestRect.left + innerPad, badgeTop)
+        badgeLayout.draw(canvas)
+        canvas.restore()
 
         if (eval.needsVerification) {
             drawVerificationDiamondSymbol(
                 canvas = canvas,
-                cx = bestRect.right - 22f * scale,
-                cy = bestRect.top + 22f * scale,
-                size = 15f * scale
+                cx = bestRect.right - 28f * scale,
+                cy = badgeTop + 22f * scale,
+                size = 22f * scale
             )
         }
 
         // Vẽ tiêu đề mục chấm + Điểm
+        val headerTitleTop = badgeTop + badgeLayout.height + headerGap
         canvas.save()
-        canvas.translate(bestRect.left + innerPad, bestRect.top + 21f * scale)
+        canvas.translate(bestRect.left + innerPad, headerTitleTop)
         headerLayout.draw(canvas)
         canvas.restore()
 
         // Vẽ Nhận xét + Trừ điểm
         canvas.save()
-        canvas.translate(bestRect.left + innerPad, bestRect.top + bannerHeight + 10f * scale)
+        canvas.translate(bestRect.left + innerPad, bestRect.top + bannerHeight + innerPad)
         bodyLayout.draw(canvas)
         canvas.restore()
 

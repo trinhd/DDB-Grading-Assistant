@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -112,7 +113,7 @@ fun GradedPaperInspectorDialog(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // Thanh công cụ trên cùng
+            // Thanh công cụ trên cùng gọn gàng, sát mép trên
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 tonalElevation = 3.dp,
@@ -121,39 +122,41 @@ fun GradedPaperInspectorDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     OutlinedButton(
                         onClick = onClose,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         modifier = Modifier.testTag("btn_close_inspector")
                     ) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Quay lại",
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Quay lại")
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Quay lại", style = MaterialTheme.typography.labelLarge)
                     }
 
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .weight(1f)
-                            .padding(horizontal = 8.dp)
+                            .padding(horizontal = 6.dp)
                     ) {
                         Text(
                             text = "${student.fullName} (${student.mssv})",
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
                         )
                         if (result != null) {
                             Text(
                                 text = "Tổng điểm: ${result.totalEarnedScore} / ${result.totalMaxScore}đ",
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
@@ -167,6 +170,7 @@ fun GradedPaperInspectorDialog(
                                 offsetY = 0f
                                 onRedrawAnnotations()
                             },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier.testTag("btn_redraw_annotations"),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.secondary
@@ -175,10 +179,10 @@ fun GradedPaperInspectorDialog(
                             Icon(
                                 Icons.Default.AutoFixHigh,
                                 contentDescription = "Vẽ lại thông tin chấm",
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(16.dp)
                             )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text("Vẽ lại")
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Vẽ lại", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
@@ -187,85 +191,48 @@ fun GradedPaperInspectorDialog(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(horizontal = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp)
             ) {
+                // Khung gộp gọn Chú thích màu + Thống kê Token của bài thi này (tiết kiệm tối đa diện tích đầu trang)
                 item {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    // Chú thích màu khung thông tin trên ảnh bài thi
                     Card(
                         colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                            containerColor = MaterialTheme.colorScheme.surface
                         ),
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text(
-                                text = "Thư mục lưu: ./files/AnhBaiLamDaCham/${student.mssv}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+                                shape = RoundedCornerShape(12.dp)
                             )
-                            Spacer(modifier = Modifier.height(6.dp))
+                            .testTag("inspector_exam_tokens_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                LegendBadge(color = GradeGreenCorrect, text = "Xanh lá: Đúng hoàn toàn")
-                                LegendBadge(color = GradeOrangePartial, text = "Cam: Có sai / Phân vân [?]")
-                                LegendBadge(color = GradeRedWrong, text = "Đỏ: Sai hoàn toàn")
-                            }
-                        }
-                    }
-                }
-
-                // Thống kê Token Input / Output / Tổng của riêng bài thi này
-                if (result != null) {
-                    item {
-                        val modelVisual = remember(result.modelUsed) { describeAiModel(result.modelUsed) }
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surface
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .border(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
-                                    shape = RoundedCornerShape(12.dp)
-                                )
-                                .testTag("inspector_exam_tokens_card")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = Icons.Default.DataUsage,
-                                            contentDescription = "Token bài thi",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "Token Bài Thi Này",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    LegendBadge(color = GradeGreenCorrect, text = "Đúng")
+                                    LegendBadge(color = GradeOrangePartial, text = "Trừ/XM[?]")
+                                    LegendBadge(color = GradeRedWrong, text = "Sai/0đ")
+                                }
+                                if (result != null) {
+                                    val modelVisual = remember(result.modelUsed) { describeAiModel(result.modelUsed) }
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Icon(
                                             imageVector = modelVisual.icon,
                                             contentDescription = result.modelUsed,
                                             tint = modelVisual.tint,
-                                            modifier = Modifier.size(15.dp)
+                                            modifier = Modifier.size(14.dp)
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(
@@ -276,41 +243,30 @@ fun GradedPaperInspectorDialog(
                                         )
                                     }
                                 }
+                            }
+
+                            if (result != null) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     InspectorTokenPill(
                                         modifier = Modifier.weight(1f),
-                                        label = "Token Input",
+                                        label = "In Token",
                                         value = formatTokenCount(result.inputTokens),
                                         accent = MaterialTheme.colorScheme.primary
                                     )
                                     InspectorTokenPill(
                                         modifier = Modifier.weight(1f),
-                                        label = "Token Output",
+                                        label = "Out Token",
                                         value = formatTokenCount(result.outputTokens),
                                         accent = MaterialTheme.colorScheme.secondary
                                     )
                                     InspectorTokenPill(
                                         modifier = Modifier.weight(1f),
-                                        label = "Tổng (In+Out)",
+                                        label = "Tổng Token",
                                         value = formatTokenCount(result.totalTokens),
                                         accent = GradeGreenCorrect
-                                    )
-                                }
-                                if (result.cachedInputTokens > 0) {
-                                    Text(
-                                        text = "⚡ Trúng Context Cache (Prefix Stability): ${formatTokenCount(result.cachedInputTokens)} token đầu vào được giảm chi phí • Chấm ở temperature = 0.0",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = GradeGreenCorrect,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                } else {
-                                    Text(
-                                        text = "🔒 Chấm phi trạng thái (Stateless) • temperature = 0.0 • Bằng chứng trước - Điểm sau",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -340,12 +296,28 @@ fun GradedPaperInspectorDialog(
                     }
                 }
 
-                // Khung hiển thị ảnh bài thi đã vẽ khung thông tin chấm (hỗ trợ phóng to/thu nhỏ 2 ngón tay)
+                // Khung hiển thị ảnh bài thi đã vẽ khung thông tin chấm (tự khớp tỷ lệ khung ảnh, không để khoảng đen thừa trên/dưới)
                 item {
                     val activePath = imagePaths.getOrNull(selectedPageIndex)
+                    val pageAspectRatio = remember(activePath) {
+                        if (activePath != null && File(activePath).exists()) {
+                            val opts = android.graphics.BitmapFactory.Options().apply {
+                                inJustDecodeBounds = true
+                            }
+                            android.graphics.BitmapFactory.decodeFile(activePath, opts)
+                            if (opts.outWidth > 0 && opts.outHeight > 0) {
+                                (opts.outWidth.toFloat() / opts.outHeight.toFloat()).coerceIn(0.55f, 1.8f)
+                            } else {
+                                0.75f
+                            }
+                        } else {
+                            0.75f
+                        }
+                    }
+
                     Card(
-                        shape = RoundedCornerShape(16.dp),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -356,17 +328,17 @@ fun GradedPaperInspectorDialog(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
                                     text = if (student.gradedImagePaths.isNotEmpty()) {
-                                        "Ảnh bài làm đã vẽ thông tin chấm (Trang ${selectedPageIndex + 1})"
+                                        "Ảnh bài làm đã chấm (Trang ${selectedPageIndex + 1}/${imagePaths.size})"
                                     } else {
                                         "Ảnh bài làm gốc (Chưa chấm - Trang ${selectedPageIndex + 1})"
                                     },
-                                    style = MaterialTheme.typography.labelLarge,
+                                    style = MaterialTheme.typography.labelMedium,
                                     color = Color.White
                                 )
                                 if (zoomScale != 1f) {
@@ -375,15 +347,17 @@ fun GradedPaperInspectorDialog(
                                             zoomScale = 1f
                                             offsetX = 0f
                                             offsetY = 0f
-                                        }
+                                        },
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier.height(28.dp)
                                     ) {
                                         Icon(
                                             Icons.Default.ZoomInMap,
                                             contentDescription = "Thu nhỏ",
-                                            modifier = Modifier.size(16.dp)
+                                            modifier = Modifier.size(14.dp)
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text("100%")
+                                        Text("100%", style = MaterialTheme.typography.labelSmall)
                                     }
                                 }
                             }
@@ -392,8 +366,8 @@ fun GradedPaperInspectorDialog(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(500.dp)
-                                        .clip(RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp))
+                                        .aspectRatio(pageAspectRatio)
+                                        .clip(RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp))
                                         .pointerInput(selectedPageIndex) {
                                             detectTransformGestures { _, pan, zoom, _ ->
                                                 zoomScale = (zoomScale * zoom).coerceIn(1f, 3.5f)
@@ -406,7 +380,7 @@ fun GradedPaperInspectorDialog(
                                                 }
                                             }
                                         },
-                                    contentAlignment = Alignment.Center
+                                    contentAlignment = Alignment.TopCenter
                                 ) {
                                     AsyncImage(
                                         model = File(activePath),
@@ -426,7 +400,7 @@ fun GradedPaperInspectorDialog(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(220.dp),
+                                        .height(180.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(

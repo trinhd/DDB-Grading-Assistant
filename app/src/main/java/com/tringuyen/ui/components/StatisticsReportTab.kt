@@ -255,25 +255,36 @@ fun StatisticsReportTab(
             OverallScoreDistributionCard(scores = scores, totalMax = totalMax)
         }
 
-        // Biểu đồ 2: Thống kê phổ điểm của từng câu hỏi, từng mục chấm
+        // Biểu đồ 2: Thống kê phổ điểm của từng câu hỏi, từng mục chấm (gộp gọn trong 1 Card, khoảng cách sát nhau)
         if (answerKey != null && answerKey.items.isNotEmpty()) {
             item {
-                Text(
-                    text = "Phổ Điểm Chi Tiết Từng Câu Hỏi / Mục Chấm (${answerKey.items.size} mục)",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Phổ Điểm Chi Tiết Từng Câu Hỏi / Mục Chấm (${answerKey.items.size} mục)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
 
-            items(answerKey.items) { item ->
-                PerRubricItemDistributionCard(
-                    item = item,
-                    gradedStudents = gradedStudents
-                )
+                        answerKey.items.forEach { item ->
+                            PerRubricItemDistributionCard(
+                                item = item,
+                                gradedStudents = gradedStudents
+                            )
+                        }
+                    }
+                }
             }
         }
 
-        item { Spacer(modifier = Modifier.height(24.dp)) }
+        item { Spacer(modifier = Modifier.height(14.dp)) }
     }
 }
 
@@ -564,12 +575,21 @@ private fun PerRubricItemDistributionCard(
     val bMid = evals.count { it.earnedScore >= item.maxScore * 0.5 && it.earnedScore < item.maxScore - 0.001 }
     val bFull = evals.count { it.earnedScore >= item.maxScore - 0.001 }
 
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = Modifier.fillMaxWidth()
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                shape = RoundedCornerShape(12.dp)
+            )
     ) {
-        Column(modifier = Modifier.padding(15.dp)) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -579,44 +599,46 @@ private fun PerRubricItemDistributionCard(
                     text = "[${item.id}] ${item.questionTitle}",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
+                    maxLines = 1,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
                 )
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = RoundedCornerShape(8.dp)
+                    shape = RoundedCornerShape(6.dp)
                 ) {
                     Text(
-                        text = "TB: ${formatScoreVal(avgEarned)} / ${formatScoreVal(item.maxScore)}đ",
-                        style = MaterialTheme.typography.labelLarge,
+                        text = "TB: ${formatScoreVal(avgEarned)}/${formatScoreVal(item.maxScore)}đ",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = "Cao nhất: ${formatScoreVal(maxEarned)}đ • Thấp nhất: ${formatScoreVal(minEarned)}đ • Cần xác minh: $verifyOnlyCount bài",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
             )
-
-            Spacer(modifier = Modifier.height(10.dp))
 
             // Thanh Stacked Bar tỷ lệ 3 màu (Xanh lá - Cam - Đỏ)
             val total = evals.size.coerceAtLeast(1).toFloat()
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(14.dp)
-                    .clip(RoundedCornerShape(7.dp))
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(5.dp))
             ) {
                 val w = size.width
                 val h = size.height
                 drawRoundRect(
-                    color = Color(0xFF334155).copy(alpha = 0.25f),
+                    color = Color(0xFF334155).copy(alpha = 0.22f),
                     size = Size(w, h),
-                    cornerRadius = CornerRadius(7f, 7f)
+                    cornerRadius = CornerRadius(5f, 5f)
                 )
                 if (evals.isNotEmpty()) {
                     val wGreen = (correctCount / total) * w
@@ -637,28 +659,31 @@ private fun PerRubricItemDistributionCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "✓ Đúng tuyệt đối (100%): $bFull SV",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "✓ 100%: $bFull SV",
+                    style = MaterialTheme.typography.labelSmall,
                     color = GradeGreenCorrect,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
                 )
                 Text(
-                    text = "◐ Đạt 50-99%: $bMid SV • <50%: $bLow SV",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "◐ 50-99%: $bMid • <50%: $bLow SV",
+                    style = MaterialTheme.typography.labelSmall,
                     color = GradeOrangePartial,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
                 )
                 Text(
-                    text = "✗ Điểm 0: $b0 SV",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "✗ 0đ: $b0 SV",
+                    style = MaterialTheme.typography.labelSmall,
                     color = GradeRedWrong,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
                 )
             }
         }
