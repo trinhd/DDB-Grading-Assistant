@@ -21,8 +21,8 @@ android {
     applicationId = "com.tringuyen.ddbgradeassist"
     minSdk = 24
     targetSdk = 36
-    versionCode = 8
-    versionName = "1.1.0"
+    versionCode = 9
+    versionName = "1.1.1"
 
     val buildTimeFormatter = SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.getDefault()).apply {
       timeZone = TimeZone.getTimeZone("Asia/Ho_Chi_Minh")

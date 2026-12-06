@@ -226,7 +226,6 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
         val nextMode = _uiState.value.themeMode.next()
         _uiState.update { it.copy(themeMode = nextMode) }
         persistConfig()
-        appendLog(LogCategory.INFO, "Đã chuyển giao diện sang: ${nextMode.label}.")
     }
 
     fun toggleSettingsVisibility() {
@@ -668,12 +667,8 @@ class DdbGradingViewModel(application: Application) : AndroidViewModel(applicati
 
     fun saveCapturedExamPageBitmap(mssv: String, bitmap: Bitmap) {
         viewModelScope.launch(Dispatchers.IO) {
-            val savedFile = storageManager.saveStudentOriginalPageBitmap(mssv, bitmap)
+            storageManager.saveStudentOriginalPageBitmap(mssv, bitmap)
             refreshStudentFilesInState(mssv, resetGradingResult = false)
-            appendLog(
-                LogCategory.CAMERA,
-                "Đã lưu trang ảnh '${savedFile.name}' vào ./files/AnhGocBaiLam/$mssv."
-            )
         }
     }
 
