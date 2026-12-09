@@ -26,24 +26,39 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -51,6 +66,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.tringuyen.BuildConfig
 import com.tringuyen.R
+import com.tringuyen.data.GithubReleaseInfo
+import com.tringuyen.data.GithubUpdateService
+import com.tringuyen.ui.theme.GradeGreenCorrect
+import com.tringuyen.ui.theme.GradeOrangePartial
+import com.tringuyen.ui.theme.GradeRedWrong
+import kotlinx.coroutines.launch
 
 /**
  * Tab Giới thiệu (About):
@@ -59,9 +80,18 @@ import com.tringuyen.R
  * - Liên hệ: tringuyen@uit.edu.vn
  * - Phiên bản: version hiện tại của phần mềm (BuildConfig.VERSION_NAME)
  * - Thời điểm biên dịch: timestamp tại thời điểm biên dịch theo định dạng dd/MM/yyyy HH:mm:ss (BuildConfig.BUILD_TIMESTAMP)
+ * - Kiểm tra & Tự động cập nhật từ GitHub Releases: https://github.com/trinhd/DDB-Grading-Assistant
  */
 @Composable
 fun AboutTab() {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var latestReleaseInfo by remember { mutableStateOf<GithubReleaseInfo?>(null) }
+    var updateErrorMessage by remember { mutableStateOf<String?>(null) }
+    var autoDownloadFeedback by remember { mutableStateOf<String?>(null) }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -212,6 +242,283 @@ fun AboutTab() {
                         value = BuildConfig.BUILD_TIMESTAMP,
                         tag = "about_build_timestamp"
                     )
+                }
+            }
+        }
+
+        // 3. Kiểm tra & Tự động cập nhật từ GitHub Releases (https://github.com/trinhd/DDB-Grading-Assistant)
+        item {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                ),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+                        shape = RoundedCornerShape(18.dp)
+                    )
+                    .testTag("about_update_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.SystemUpdate,
+                            contentDescription = "Cập nhật phần mềm",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Cập Nhật Phần Mềm Tự Động",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Nguồn: github.com/trinhd/DDB-Grading-Assistant",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            if (isCheckingUpdate) return@Button
+                            isCheckingUpdate = true
+                            updateErrorMessage = null
+                            autoDownloadFeedback = null
+                            coroutineScope.launch {
+                                val res = GithubUpdateService.checkLatestRelease()
+                                isCheckingUpdate = false
+                                res.onSuccess { info ->
+                                    latestReleaseInfo = info
+                                    if (info.isNewerThanCurrent) {
+                                        autoDownloadFeedback = GithubUpdateService.startAutoDownloadOrOpenRelease(
+                                            context = context,
+                                            releaseInfo = info
+                                        )
+                                    }
+                                }.onFailure { err ->
+                                    updateErrorMessage = err.localizedMessage
+                                        ?: "Không thể kiểm tra bản cập nhật từ GitHub."
+                                }
+                            }
+                        },
+                        enabled = !isCheckingUpdate,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("btn_check_auto_update"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        if (isCheckingUpdate) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Đang kiểm tra từ GitHub Releases...",
+                                fontWeight = FontWeight.Bold
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.CloudDownload,
+                                contentDescription = "Kiểm tra & Tự động cập nhật",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Kiểm tra & Tự động cập nhật",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    // Hiển thị lỗi kết nối nếu có
+                    if (updateErrorMessage != null) {
+                        Surface(
+                            color = GradeRedWrong.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.ErrorOutline,
+                                        contentDescription = "Lỗi cập nhật",
+                                        tint = GradeRedWrong,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = updateErrorMessage.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = GradeRedWrong,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        GithubUpdateService.openUrlInBrowser(
+                                            context,
+                                            GithubUpdateService.RELEASES_WEB_URL
+                                        )
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.OpenInNew,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Mở trang GitHub Releases trên trình duyệt")
+                                }
+                            }
+                        }
+                    }
+
+                    // Hiển thị thông tin kết quả kiểm tra từ GitHub Releases
+                    latestReleaseInfo?.let { info ->
+                        val (accentColor, statusHeading) = when {
+                            !info.hasPublishedRelease ->
+                                GradeOrangePartial to "Chưa có bản Release nào trên GitHub"
+                            info.isNewerThanCurrent ->
+                                GradeGreenCorrect to "Đã phát hiện phiên bản mới: ${info.tagName}"
+                            else ->
+                                MaterialTheme.colorScheme.primary to "Bạn đang dùng phiên bản mới nhất (${BuildConfig.VERSION_NAME})"
+                        }
+
+                        Surface(
+                            color = accentColor.copy(alpha = 0.1f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(
+                                    width = 1.dp,
+                                    color = accentColor.copy(alpha = 0.35f),
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = if (info.isNewerThanCurrent) {
+                                            Icons.Default.SystemUpdate
+                                        } else {
+                                            Icons.Default.CheckCircle
+                                        },
+                                        contentDescription = null,
+                                        tint = accentColor,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = statusHeading,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = accentColor
+                                    )
+                                }
+
+                                if (info.hasPublishedRelease) {
+                                    val dateSuffix = if (info.publishedAt.isNotBlank()) " (${info.publishedAt})" else ""
+                                    Text(
+                                        text = "Bản phát hành: ${info.releaseTitle}$dateSuffix",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+
+                                if (info.releaseNotes.isNotBlank()) {
+                                    Text(
+                                        text = info.releaseNotes,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                if (!autoDownloadFeedback.isNullOrBlank()) {
+                                    Text(
+                                        text = "✓ $autoDownloadFeedback",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = GradeGreenCorrect
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (!info.apkDownloadUrl.isNullOrBlank()) {
+                                        val sizeMb = if (info.apkSizeBytes > 0) {
+                                            String.format(" (%.1f MB)", info.apkSizeBytes / (1024.0 * 1024.0))
+                                        } else ""
+                                        Button(
+                                            onClick = {
+                                                autoDownloadFeedback =
+                                                    GithubUpdateService.startAutoDownloadOrOpenRelease(
+                                                        context = context,
+                                                        releaseInfo = info
+                                                    )
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = GradeGreenCorrect),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("btn_download_release_apk")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.CloudDownload,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Tải APK$sizeMb", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            GithubUpdateService.openUrlInBrowser(context, info.htmlUrl)
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("btn_open_github_release_page")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.OpenInNew,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Mở GitHub", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
