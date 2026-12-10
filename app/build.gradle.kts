@@ -21,8 +21,8 @@ android {
     applicationId = "com.tringuyen.ddbgradeassist"
     minSdk = 24
     targetSdk = 36
-    versionCode = 9
-    versionName = "1.1.1"
+    versionCode = 11
+    versionName = "1.1.3"
 
     val buildTimeFormatter = SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.getDefault()).apply {
       timeZone = TimeZone.getTimeZone("Asia/Ho_Chi_Minh")
@@ -74,6 +74,15 @@ android {
     buildConfig = true
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
+  packaging {
+    jniLibs {
+      keepDebugSymbols += setOf(
+        "**/libandroidx.graphics.path.so",
+        "**/libimage_processing_util_jni.so",
+        "**/libsurface_util_jni.so"
+      )
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
